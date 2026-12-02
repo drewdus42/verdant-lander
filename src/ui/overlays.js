@@ -89,6 +89,7 @@ export function renderOverlay(root, kind, engine, meta, saveMetaFn, toastFn) {
 
   backdrop.appendChild(panel);
   root.appendChild(backdrop);
+  window.dispatchEvent(new CustomEvent('vl-overlay-rendered'));
 }
 
 function buildTitlePanel(panel, engine, meta, saveMetaFn, toastFn) {
@@ -493,14 +494,52 @@ function buildDraftPanel(panel, engine) {
 }
 
 function buildPausePanel(panel, engine, meta, saveMetaFn) {
+  const activeTab = engine.pauseTab || 'audio';
   const musicPct = Math.round((meta.settings.musicVol ?? 0.75) * 100);
   const sfxPct = Math.round((meta.settings.sfxVol ?? 0.8) * 100);
+  const invBumpers = Boolean(meta.settings.invertBumpers);
+  const invTriggers = Boolean(meta.settings.invertTriggers);
+  const invPan = Boolean(meta.settings.invertStickPan);
+
+  const rerenderPause = () =>
+    renderOverlay(panel.closest('#overlay-root'), 'paused', engine, meta, saveMetaFn, engine.cb?.onToast);
 
   panel.innerHTML = `
-    <div class="panel-scroll">
+    <div style="flex: 0 0 auto;">
       <h2 class="panel-title">PAUSED</h2>
       <div class="panel-subtitle">SECTOR ${engine.runStats.sector} · ${engine.runStats.credits} CR · ${engine.runStats.crystals} ◆</div>
+    </div>
 
+    <div class="base-tabs" role="tablist">
+      <button class="base-tab ${activeTab === 'audio' ? 'active' : ''}" data-tab="audio" role="tab">AUDIO</button>
+      <button class="base-tab ${activeTab === 'gamepad' ? 'active' : ''}" data-tab="gamepad" role="tab">GAMEPAD</button>
+      <button class="base-tab ${activeTab === 'system' ? 'active' : ''}" data-tab="system" role="tab">SYSTEM</button>
+    </div>
+
+    <div class="panel-scroll" id="pause-tab-body"></div>
+
+    <div class="panel-footer">
+      <div class="btn-row">
+        <button class="px-btn" id="btn-resume">RESUME FLIGHT</button>
+        <button class="px-btn px-btn-danger" id="btn-abandon">END RUN</button>
+      </div>
+    </div>
+  `;
+
+  panel.querySelectorAll('.base-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.tab;
+      if (next === engine.pauseTab) return;
+      engine.audio.playClick();
+      engine.pauseTab = next;
+      rerenderPause();
+    });
+  });
+
+  const body = panel.querySelector('#pause-tab-body');
+
+  if (activeTab === 'audio') {
+    body.innerHTML = `
       <div class="slider-row">
         <div class="slider-head">
           <strong>MUSIC VOLUME</strong>
@@ -516,7 +555,87 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
         </div>
         <input class="synth-slider" id="slider-sfx" type="range" min="0" max="100" step="1" value="${sfxPct}" aria-label="SFX Volume" />
       </div>
+    `;
 
+    const musicSlider = body.querySelector('#slider-music');
+    const musicValEl = body.querySelector('#val-music');
+    musicSlider.addEventListener('input', () => {
+      const pct = Number(musicSlider.value);
+      const vol = pct / 100;
+      meta.settings.musicVol = vol;
+      meta.settings.muted = vol === 0 && (meta.settings.sfxVol ?? 0.8) === 0;
+      musicValEl.textContent = `${pct}%`;
+      engine.audio.unlock();
+      engine.audio.setMusicVolume(vol);
+      saveMetaFn();
+    });
+
+    const sfxSlider = body.querySelector('#slider-sfx');
+    const sfxValEl = body.querySelector('#val-sfx');
+    sfxSlider.addEventListener('input', () => {
+      const pct = Number(sfxSlider.value);
+      const vol = pct / 100;
+      meta.settings.sfxVol = vol;
+      meta.settings.muted = vol === 0 && (meta.settings.musicVol ?? 0.75) === 0;
+      sfxValEl.textContent = `${pct}%`;
+      engine.audio.unlock();
+      engine.audio.setSfxVolume(vol);
+      saveMetaFn();
+    });
+    sfxSlider.addEventListener('change', () => {
+      if (Number(sfxSlider.value) > 0) {
+        engine.audio.playClick();
+      }
+    });
+  } else if (activeTab === 'gamepad') {
+    body.innerHTML = `
+      <div class="section-head">
+        <span>CONTROLLER MAPPING</span>
+        <span style="color: var(--accent-cyan)">LB/RB THRUST · L-STICK PAN · L3 CENTER · LT/RT ZOOM</span>
+      </div>
+
+      <div class="toggle-row">
+        <div>
+          <strong>INVERT BUMPERS (LB / RB THRUST)</strong>
+          <div class="card-desc">Swaps Left &amp; Right bumper thrusters (normal: LB = Left, RB = Right).</div>
+        </div>
+        <button class="px-btn ${invBumpers ? '' : 'px-btn-secondary'}" id="btn-inv-bumpers">${invBumpers ? 'INVERTED' : 'NORMAL'}</button>
+      </div>
+
+      <div class="toggle-row">
+        <div>
+          <strong>INVERT TRIGGERS (LT / RT ZOOM)</strong>
+          <div class="card-desc">Swaps analog trigger zoom direction (normal: LT = Out, RT = In).</div>
+        </div>
+        <button class="px-btn ${invTriggers ? '' : 'px-btn-secondary'}" id="btn-inv-triggers">${invTriggers ? 'INVERTED' : 'NORMAL'}</button>
+      </div>
+
+      <div class="toggle-row">
+        <div>
+          <strong>INVERT STICK PAN (LEFT STICK)</strong>
+          <div class="card-desc">Flips Left Thumbstick camera pan axes.</div>
+        </div>
+        <button class="px-btn ${invPan ? '' : 'px-btn-secondary'}" id="btn-inv-pan">${invPan ? 'INVERTED' : 'NORMAL'}</button>
+      </div>
+    `;
+
+    const wireInvertToggle = (id, key) => {
+      const btn = body.querySelector(id);
+      if (!btn) return;
+      btn.addEventListener('click', () => {
+        engine.audio.playClick();
+        meta.settings[key] = !meta.settings[key];
+        saveMetaFn();
+        const on = Boolean(meta.settings[key]);
+        btn.textContent = on ? 'INVERTED' : 'NORMAL';
+        btn.className = `px-btn ${on ? '' : 'px-btn-secondary'}${btn.classList.contains('gp-focus') ? ' gp-focus' : ''}`;
+      });
+    };
+    wireInvertToggle('#btn-inv-bumpers', 'invertBumpers');
+    wireInvertToggle('#btn-inv-triggers', 'invertTriggers');
+    wireInvertToggle('#btn-inv-pan', 'invertStickPan');
+  } else {
+    body.innerHTML = `
       <div class="toggle-row">
         <div>
           <strong>BROWSER FULLSCREEN</strong>
@@ -532,60 +651,22 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
         </div>
         <button class="px-btn px-btn-secondary" id="btn-open-debug">DEBUG</button>
       </div>
-    </div>
+    `;
 
-    <div class="panel-footer">
-      <div class="btn-row">
-        <button class="px-btn" id="btn-resume">RESUME FLIGHT</button>
-        <button class="px-btn px-btn-danger" id="btn-abandon">END RUN</button>
-      </div>
-    </div>
-  `;
-
-  const musicSlider = panel.querySelector('#slider-music');
-  const musicValEl = panel.querySelector('#val-music');
-  musicSlider.addEventListener('input', () => {
-    const pct = Number(musicSlider.value);
-    const vol = pct / 100;
-    meta.settings.musicVol = vol;
-    meta.settings.muted = vol === 0 && (meta.settings.sfxVol ?? 0.8) === 0;
-    musicValEl.textContent = `${pct}%`;
-    engine.audio.unlock();
-    engine.audio.setMusicVolume(vol);
-    saveMetaFn();
-  });
-
-  const sfxSlider = panel.querySelector('#slider-sfx');
-  const sfxValEl = panel.querySelector('#val-sfx');
-  sfxSlider.addEventListener('input', () => {
-    const pct = Number(sfxSlider.value);
-    const vol = pct / 100;
-    meta.settings.sfxVol = vol;
-    meta.settings.muted = vol === 0 && (meta.settings.musicVol ?? 0.75) === 0;
-    sfxValEl.textContent = `${pct}%`;
-    engine.audio.unlock();
-    engine.audio.setSfxVolume(vol);
-    saveMetaFn();
-  });
-  sfxSlider.addEventListener('change', () => {
-    if (Number(sfxSlider.value) > 0) {
+    body.querySelector('#btn-toggle-fs').addEventListener('click', () => {
       engine.audio.playClick();
-    }
-  });
+      toggleAppFullscreen();
+      setTimeout(() => {
+        const btn = body.querySelector('#btn-toggle-fs');
+        if (btn) btn.textContent = isFullscreenActive() ? 'EXIT' : '⛶ FULL';
+      }, 150);
+    });
 
-  panel.querySelector('#btn-toggle-fs').addEventListener('click', () => {
-    engine.audio.playClick();
-    toggleAppFullscreen();
-    setTimeout(() => {
-      const btn = panel.querySelector('#btn-toggle-fs');
-      if (btn) btn.textContent = isFullscreenActive() ? 'EXIT' : '⛶ FULL';
-    }, 150);
-  });
-
-  panel.querySelector('#btn-open-debug').addEventListener('click', () => {
-    engine.audio.playClick();
-    engine.openDebugMenu();
-  });
+    body.querySelector('#btn-open-debug').addEventListener('click', () => {
+      engine.audio.playClick();
+      engine.openDebugMenu();
+    });
+  }
 
   panel.querySelector('#btn-resume').addEventListener('click', () => {
     engine.audio.playClick();

@@ -960,6 +960,13 @@ html, body {
   flex-shrink: 0;
 }
 
+/* Gamepad D-Pad Navigation Focus Highlight */
+.gp-focus {
+  outline: 2.5px solid var(--accent-cyan) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px rgba(0, 245, 255, 0.28), 0 0 18px rgba(0, 245, 255, 0.65) !important;
+}
+
 @media (max-height: 460px) {
   .panel {
     width: min(96vw, 790px);

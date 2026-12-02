@@ -282,7 +282,10 @@ export function loadMetaSave() {
             : (parsed.settings?.muted ? 0 : 0.75),
           sfxVol: typeof parsed.settings?.sfxVol === 'number'
             ? parsed.settings.sfxVol
-            : (parsed.settings?.muted ? 0 : 0.8)
+            : (parsed.settings?.muted ? 0 : 0.8),
+          invertBumpers: Boolean(parsed.settings?.invertBumpers),
+          invertTriggers: Boolean(parsed.settings?.invertTriggers),
+          invertStickPan: Boolean(parsed.settings?.invertStickPan)
         }
       };
     }
@@ -295,7 +298,10 @@ export function loadMetaSave() {
     settings: {
       muted: false,
       musicVol: 0.75,
-      sfxVol: 0.8
+      sfxVol: 0.8,
+      invertBumpers: false,
+      invertTriggers: false,
+      invertStickPan: false
     }
   };
 }

@@ -38,6 +38,7 @@ export class GameEngine {
     this.pendingDraftChoices = [];
 
     this.inputs = { left: false, right: false };
+    this.gpInputs = { left: false, right: false };
     this.buttonPointers = new Map(); // pointerId -> 'left' | 'right' (onscreen thruster buttons)
     this.keys = new Set();
 
@@ -51,6 +52,7 @@ export class GameEngine {
     this.autoSaveTimer = 0;
     this.hudTimerTick = 0;
     this.baseTab = 'missions';
+    this.pauseTab = 'audio';
 
     this.camera = { x: 800, y: 260, zoom: 1.0, targetZoom: 1.0, freeLook: false };
     this.lander = this.makeFreshLander(800, 260);
@@ -196,6 +198,7 @@ export class GameEngine {
     this.autoSaveTimer = 0;
     this.hudTimerTick = 0;
     this.baseTab = 'missions';
+    this.pauseTab = 'audio';
 
     const sl = snap.lander;
     this.lander = this.makeFreshLander(sl.x, sl.y);
@@ -706,14 +709,30 @@ export class GameEngine {
   clearInputs() {
     this.buttonPointers.clear();
     this.keys.clear();
+    this.gpInputs.left = false;
+    this.gpInputs.right = false;
     this.inputs.left = false;
     this.inputs.right = false;
     this.cb.onInputsChange?.(this.inputs);
   }
 
+  setGamepadThrusters(left, right) {
+    const l = Boolean(left);
+    const r = Boolean(right);
+    if (l === this.gpInputs.left && r === this.gpInputs.right) return;
+    if ((l || r) && this.mode === 'playing' && this.camera.freeLook) {
+      this.camera.freeLook = false;
+      this.camera.snapTimer = 0.35;
+      this.cb.onCameraStateChange?.(this);
+    }
+    this.gpInputs.left = l;
+    this.gpInputs.right = r;
+    this.recomputeInputs();
+  }
+
   recomputeInputs() {
-    let l = false;
-    let r = false;
+    let l = this.gpInputs.left;
+    let r = this.gpInputs.right;
     for (const side of this.buttonPointers.values()) {
       if (side === 'left') l = true;
       if (side === 'right') r = true;

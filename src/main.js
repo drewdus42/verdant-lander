@@ -5,6 +5,7 @@ import { buildSprites } from './game/sprites.js';
 import { PixelRenderer } from './game/renderer.js';
 import { RetroAudio } from './game/audio.js';
 import { GameEngine } from './game/engine.js';
+import { GamepadManager } from './game/gamepad.js';
 import { loadMetaSave, saveMeta } from './game/upgrades.js';
 import { renderOverlay } from './ui/overlays.js';
 
@@ -299,6 +300,10 @@ window.addEventListener('beforeinstallprompt', (e) => {
     renderOverlay(overlayRoot, 'title', engine, meta, () => saveMeta(meta), showToast);
   }
 });
+
+// Start Gamepad Support (D-Pad menus, LB/RB thrusters, L-Stick pan, LT/RT analog zoom, L3 recenter)
+const gamepad = new GamepadManager(engine, meta, overlayRoot, showToast);
+gamepad.start();
 
 // Automatically resume an auto-saved run where you left off, or show the New Run Title Screen!
 if (engine.getAutoSaveSummary()) {
