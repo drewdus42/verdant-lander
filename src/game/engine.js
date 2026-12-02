@@ -85,6 +85,8 @@ export class GameEngine {
       leftFlame: 0,
       rightFlame: 0,
       landedPad: null,
+      landedGround: false,
+      inWater: false,
       hurtTimer: 0,
       crashed: false
     };
@@ -127,6 +129,9 @@ export class GameEngine {
       worldSeed: this.world.seed,
       runStats: rs,
       collectedCrystalIds: this.world.collectibles.filter((c) => c.collected).map((c) => c.id),
+      meteorCrystals: this.world.collectibles
+        .filter((c) => c.fromMeteor && !c.collected)
+        .map((c) => ({ id: c.id, x: c.x, y: c.y, bobPhase: c.bobPhase })),
       contracts: this.contracts,
       activeMissionId: this.activeMission ? this.activeMission.id : null,
       pendingDraftIds: this.pendingDraftChoices.map((p) => p.id),
@@ -141,7 +146,8 @@ export class GameEngine {
         fuel: this.lander.fuel,
         hull: this.lander.hull,
         crashed: this.lander.crashed,
-        landedPadId: this.lander.landedPad ? this.lander.landedPad.id : null
+        landedPadId: this.lander.landedPad ? this.lander.landedPad.id : null,
+        landedGround: Boolean(this.lander.landedGround)
       },
       camera: {
         x: this.camera.x,
@@ -181,6 +187,19 @@ export class GameEngine {
     for (const c of this.world.collectibles) {
       if (collectedSet.has(c.id)) c.collected = true;
     }
+    if (Array.isArray(snap.meteorCrystals)) {
+      for (const mc of snap.meteorCrystals) {
+        this.world.collectibles.push({
+          id: mc.id,
+          x: mc.x,
+          y: mc.y,
+          amount: 1,
+          collected: false,
+          bobPhase: mc.bobPhase || 0,
+          fromMeteor: true
+        });
+      }
+    }
 
     this.contracts = Array.isArray(snap.contracts) && snap.contracts.length > 0
       ? snap.contracts
@@ -212,6 +231,7 @@ export class GameEngine {
     this.lander.landedPad = sl.landedPadId
       ? this.world.pads.find((p) => p.id === sl.landedPadId) || null
       : null;
+    this.lander.landedGround = !this.lander.landedPad && Boolean(sl.landedGround);
 
     this.camera.x = snap.camera?.x ?? this.lander.x;
     this.camera.y = snap.camera?.y ?? this.lander.y;
@@ -229,7 +249,7 @@ export class GameEngine {
       this.lander.crashed = true;
       this.mode = 'gameover';
       this.cb.onOverlayChange('gameover');
-    } else if (!this.lander.landedPad) {
+    } else if (!this.lander.landedPad && !this.lander.landedGround) {
       // Resuming mid-flight: pause cleanly so the player doesn't plummet before touching controls
       this.mode = 'paused';
       this.cb.onOverlayChange('paused');
@@ -623,7 +643,7 @@ export class GameEngine {
 
   panCameraByScreenDelta(dxCss, dyCss) {
     if (this.mode !== 'playing') return;
-    const scale = Math.max(0.5, this.renderer.pixelScale * this.camera.zoom);
+    const scale = Math.max(0.3, this.renderer.pixelScale * this.camera.zoom);
     this.camera.freeLook = true;
     this.camera.x -= dxCss / scale;
     this.camera.y -= dyCss / scale;
@@ -634,7 +654,7 @@ export class GameEngine {
   zoomCameraByFactor(factor, clientX = null, clientY = null) {
     if (this.mode !== 'playing') return;
     const prevZoom = this.camera.targetZoom;
-    const nextZoom = Math.max(0.42, Math.min(1.85, prevZoom * factor));
+    const nextZoom = Math.max(0.28, Math.min(1.85, prevZoom * factor));
     if (Math.abs(nextZoom - prevZoom) < 0.0005) return;
 
     // Keep the world point under the pinch/cursor anchor steady when free-looking
@@ -668,11 +688,34 @@ export class GameEngine {
 
   clampCamera() {
     if (!this.world) return;
+    const halfW = this.renderer.vw / (2 * this.camera.zoom);
     const halfH = this.renderer.vh / (2 * this.camera.zoom);
-    // Infinite horizontal ocean & infinite upward space — only clamp the bottom cave floor!
     const maxY = this.world.heightPx - halfH;
+
+    // Always clamp bottom cave floor
     if (this.camera.y > maxY) {
       this.camera.y = maxY;
+    }
+
+    // Manual panning (freeLook) is clamped to the playable map extents
+    // (while still allowing the lander itself to be followed infinitely into space & open ocean!)
+    if (this.camera.freeLook) {
+      const mapMinX = halfW;
+      const mapMaxX = this.world.widthPx - halfW;
+      if (mapMinX >= mapMaxX) {
+        const cx = this.world.widthPx * 0.5;
+        const minX = Math.min(cx, this.lander.x);
+        const maxX = Math.max(cx, this.lander.x);
+        this.camera.x = Math.max(minX, Math.min(maxX, this.camera.x));
+      } else {
+        const minX = Math.min(mapMinX, this.lander.x);
+        const maxX = Math.max(mapMaxX, this.lander.x);
+        this.camera.x = Math.max(minX, Math.min(maxX, this.camera.x));
+      }
+
+      const mapMinY = Math.min(halfH, maxY);
+      const minY = Math.min(mapMinY, this.lander.y);
+      this.camera.y = Math.max(minY, Math.min(maxY, this.camera.y));
     }
   }
 
@@ -821,6 +864,32 @@ export class GameEngine {
     }
   }
 
+  // Unified O(1) water check: infinite ocean coastlines OR any algorithmic pond / tapered stream cell!
+  getWaterAt(x, y) {
+    if (!this.world) return null;
+    const shorePx = (this.world.shorelineDist || 30) * TILE_SIZE;
+    if ((x < shorePx || x > this.world.widthPx - shorePx) && y >= this.world.seaLevelPx) {
+      return { surfaceY: this.world.seaLevelPx, isOcean: true, isPond: true };
+    }
+    if (this.world.getWater) {
+      const tx = Math.floor(x / TILE_SIZE);
+      const ty = Math.floor(y / TILE_SIZE);
+      const w = this.world.getWater(tx, ty);
+      if (w === 9) {
+        let topTy = ty;
+        while (topTy > 0 && this.world.getWater(tx, topTy - 1) === 9) topTy--;
+        return { surfaceY: topTy * TILE_SIZE + 1.5, isOcean: false, isPond: true };
+      }
+      if (w >= 1 && w <= 7) {
+        const surfY = (ty + 1) * TILE_SIZE - (w / 7) * 0.78 * TILE_SIZE;
+        if (y >= surfY) {
+          return { surfaceY: surfY, isOcean: false, isPond: false };
+        }
+      }
+    }
+    return null;
+  }
+
   updateLanderPhysics(dt) {
     const l = this.lander;
     if (l.crashed) {
@@ -876,9 +945,38 @@ export class GameEngine {
         }
         // Liftoff!
         l.landedPad = null;
+        l.landedGround = false;
         l.y -= 2;
         l.vy = -18;
         this.baseAutoOpenTimer = 0;
+        this.cb.onHudUpdate(this);
+      } else {
+        this.audio.updateThruster(0);
+        return;
+      }
+    } else if (l.landedGround) {
+      // Resting safely on natural ground (no refuel, no hull repair!)
+      l.vx = 0;
+      l.vy = 0;
+      l.angVel = 0;
+      l.angle *= 0.8;
+      l.leftFlame = 0;
+      l.rightFlame = 0;
+
+      if (l.fuel <= 0) {
+        this.audio.updateThruster(0);
+        this.strandedTimer += dt;
+        const water = this.getWaterAt(l.x, l.y + 4);
+        if (this.strandedTimer > (water ? 1.8 : 2.2)) {
+          this.triggerGameOver(water?.isOcean ? 'OUT OF FUEL — LOST AT SEA' : water ? 'OUT OF FUEL — SUBMERGED' : 'OUT OF FUEL — STRANDED');
+        }
+        return;
+      }
+
+      if (anyThrust) {
+        l.landedGround = false;
+        l.y -= 2;
+        l.vy = -18;
         this.cb.onHudUpdate(this);
       } else {
         this.audio.updateThruster(0);
@@ -934,37 +1032,86 @@ export class GameEngine {
 
     this.audio.updateThruster(thrustMag);
 
-    // Lunar Gravity
-    l.vy += GRAVITY * dt;
+    // Check if submerged in the infinite ocean OR any inland/cave pond!
+    const waterHit = this.getWaterAt(l.x, l.y + 4);
+    const submerged = Boolean(waterHit);
+    const waterSurfaceY = waterHit ? waterHit.surfaceY : this.world.seaLevelPx;
 
-    // Gentle Surface Wind in lower atmosphere (fades out cleanly as you ascend into space!)
-    if (l.y < 48 * TILE_SIZE && l.y > -260) {
-      const atmoFactor = l.y >= 40 ? 1 : Math.max(0, (l.y + 260) / 300);
-      l.vx += (this.world.surfaceWind / totalMass) * 0.42 * atmoFactor * dt;
+    if (submerged && !l.inWater) {
+      // Splashing into water! Gentle entry slips smoothly below the waves; hard belly-flop takes splash damage
+      this.spawnSparkBurst(l.x, waterSurfaceY, '#00f5ff', 10);
+      if (l.vy > l.safeLandingSpeed * 1.15) {
+        this.applyImpactDamage(l.vy * 0.85, 0);
+      }
+      l.vy *= 0.55;
+      l.vx *= 0.72;
+    } else if (!submerged && l.inWater) {
+      // Breaching back up out of the water!
+      this.spawnSparkBurst(l.x, l.lastWaterY || this.world.seaLevelPx, '#7dffdf', 8);
     }
+    l.inWater = submerged;
+    if (submerged) l.lastWaterY = waterSurfaceY;
 
-    // Bioluminescent Cave Updraft Vents!
-    for (const up of this.world.updrafts) {
-      if (
-        Math.abs(l.x - up.x) < up.width * 0.65 &&
-        l.y < up.bottomY &&
-        l.y > up.bottomY - up.height
-      ) {
-        const liftMult = this.runStats.perks.sporeSails ? 2.0 : 1.0;
-        l.vy -= (up.strength * liftMult / totalMass) * dt;
-        if (this.runStats.perks.sporeSails) {
-          l.fuel = Math.min(l.maxFuel, l.fuel + 10 * dt);
+    // Noticeable downward current + cyan mist spray when flying through a cascading waterfall (zero hull damage!)
+    if (this.world.waterfalls) {
+      for (const wf of this.world.waterfalls) {
+        if (
+          Math.abs(l.x - wf.x) < wf.width * 0.5 + 5.5 &&
+          l.y >= wf.topY - 2 &&
+          l.y <= wf.bottomY + 2
+        ) {
+          l.vy += (118 / totalMass) * dt;
+          if (Math.random() < 0.65) {
+            this.particles.push({
+              x: l.x + (Math.random() - 0.5) * 11,
+              y: l.y + (Math.random() - 0.5) * 6,
+              vx: l.vx * 0.25 + (Math.random() - 0.5) * 28,
+              vy: 18 + Math.random() * 24,
+              life: 0.35 + Math.random() * 0.25,
+              maxLife: 0.6,
+              size: 1.2,
+              color: Math.random() < 0.6 ? '#7df9ff' : '#ffffff'
+            });
+          }
+          break;
         }
       }
     }
 
-    // Mild atmospheric drag to keep cave navigation silky
-    const drag = Math.pow(0.76, dt);
-    l.vx *= drag;
-    l.vy *= Math.pow(0.92, dt);
+    // Lunar Gravity (partially offset by gentle buoyancy underwater so lander sinks smoothly)
+    l.vy += (submerged ? GRAVITY * 0.62 : GRAVITY) * dt;
+
+    // Gentle Surface Wind in lower atmosphere (fades out cleanly as you ascend into space; none underwater!)
+    if (!submerged && l.y < 48 * TILE_SIZE && l.y > -260) {
+      const atmoFactor = l.y >= 40 ? 1 : Math.max(0, (l.y + 260) / 300);
+      l.vx += (this.world.surfaceWind / totalMass) * 0.42 * atmoFactor * dt;
+    }
+
+    // Fluid drag: mild atmospheric drag in air, heavy viscous friction underwater!
+    if (submerged) {
+      l.vx *= Math.pow(0.08, dt);
+      l.vy *= Math.pow(0.14, dt);
+      l.angVel *= Math.pow(0.28, dt);
+      if (Math.random() < (thrustMag > 0 ? 0.55 : 0.14)) {
+        this.particles.push({
+          x: l.x + (Math.random() - 0.5) * 10,
+          y: l.y + 2,
+          vx: (Math.random() - 0.5) * 8,
+          vy: -(14 + Math.random() * 14),
+          life: 0.45 + Math.random() * 0.35,
+          maxLife: 0.8,
+          size: 1.1,
+          color: '#7df9ff'
+        });
+      }
+    } else {
+      const drag = Math.pow(0.76, dt);
+      l.vx *= drag;
+      l.vy *= Math.pow(0.92, dt);
+    }
 
     // Speed clamp
-    const maxSpd = 185;
+    const maxSpd = submerged ? 95 : 185;
     const spd = Math.hypot(l.vx, l.vy);
     if (spd > maxSpd) {
       l.vx = (l.vx / spd) * maxSpd;
@@ -977,40 +1124,14 @@ export class GameEngine {
       l.x += (l.vx * dt) / subSteps;
       l.y += (l.vy * dt) / subSteps;
 
-      // Infinite horizontal ocean & infinite upward sky — no invisible boundary walls!
-      // Ocean wave interaction across the coastlines and infinite open sea (buoyancy & neon cyan splash!)
-      const seaY = this.world.seaLevelPx;
-      const overOcean = l.x < 14 * TILE_SIZE || l.x > this.world.widthPx - 14 * TILE_SIZE;
-      if (overOcean && l.y + 7 >= seaY) {
-        if (l.vy > 32) {
-          this.applyImpactDamage(l.vy, 0);
-        }
-        if (l.fuel > 0) {
-          // Gentle wave bounce while fueled so player can thrust back out of the surf
-          l.y = seaY - 7;
-          l.vy = Math.min(l.vy, -14);
-          l.vx *= 0.84;
-          this.spawnSparkBurst(l.x, seaY, '#00f5ff', 6);
-        } else {
-          // Out of fuel in the ocean: heavy water drag & slow sinking (no infinite bounce!)
-          l.vx *= 0.78;
-          l.vy = Math.min(l.vy * 0.65, 14);
-          if (Math.random() < 0.25) {
-            this.spawnSparkBurst(l.x, Math.min(l.y, seaY), '#00f5ff', 2);
-          }
-        }
-      }
-
       if (this.resolveTerrainCollision(l)) break;
     }
 
-    // Check stranded with 0 fuel (on ocean OR stopped/slow off-pad)
-    const seaY = this.world.seaLevelPx;
-    const inOcean = (l.x < 14 * TILE_SIZE || l.x > this.world.widthPx - 14 * TILE_SIZE) && l.y + 7 >= seaY - 6;
-    if (l.fuel <= 0 && !l.landedPad && (inOcean || Math.hypot(l.vx, l.vy) < 12)) {
+    // Check stranded with 0 fuel (sinking in ocean/pond OR stopped/slow off-pad)
+    if (l.fuel <= 0 && !l.landedPad && (submerged || Math.hypot(l.vx, l.vy) < 12)) {
       this.strandedTimer += dt;
-      if (inOcean && this.strandedTimer > 1.6) {
-        this.triggerGameOver('OUT OF FUEL — LOST AT SEA');
+      if (submerged && this.strandedTimer > 2.0) {
+        this.triggerGameOver(waterHit?.isOcean ? 'OUT OF FUEL — LOST AT SEA' : 'OUT OF FUEL — SUBMERGED');
       } else if (this.strandedTimer > 2.2) {
         this.triggerGameOver('OUT OF FUEL — STRANDED');
       }
@@ -1021,33 +1142,38 @@ export class GameEngine {
 
   resolveTerrainCollision(l) {
     // 1. Check gentle Landing Pad touchdown first!
+    // Pads are thin platforms: only a fast DOWNWARD hit is lethal. Skimming sideways across
+    // one (or brushing its side) must never count as slamming into rock.
     for (const pad of this.world.pads) {
       const footY = l.y + 8;
       if (
-        l.x >= pad.leftPx + 3 &&
-        l.x <= pad.rightPx - 3 &&
-        footY >= pad.y - 1 &&
-        footY <= pad.y + 8 &&
+        l.x >= pad.leftPx - 2 &&
+        l.x <= pad.rightPx + 2 &&
+        footY >= pad.y - 2 &&
+        footY <= pad.y + 9 &&
         l.vy >= -4
       ) {
         const impactSpeed = Math.hypot(l.vx, l.vy);
+        const verticalImpact = Math.max(0, l.vy);
         const angleOk = Math.abs(l.angle) <= l.safeLandingAngle;
         if (impactSpeed <= l.safeLandingSpeed && angleOk) {
           this.onSafePadLanding(pad, impactSpeed);
           return true;
-        } else if (impactSpeed > l.safeLandingSpeed * 1.45) {
-          // Red FAST! warning speed impact -> INSTA-KILL!
+        } else if (verticalImpact > l.safeLandingSpeed * 1.45) {
+          // Red FAST! warning speed straight down onto the pad -> INSTA-KILL!
           l.hull = 0;
           this.spawnSparkBurst(l.x, l.y, '#ff3864', 24);
           this.triggerGameOver('HIGH-VELOCITY IMPACT');
           this.cb.onHudUpdate(this);
           return true;
         } else {
-          // Hard landing on pad (Yellow warning or bad angle): velocity-scaled damage + bounce
+          // Hard landing (yellow) or bad angle: velocity-scaled damage + gentle bounce/skid
           l.y = pad.y - 9;
-          l.vy = -Math.max(24, Math.abs(l.vy) * 0.42);
+          l.vy = verticalImpact > 10 ? -Math.max(20, verticalImpact * 0.42) : 0;
           l.vx *= 0.6;
-          this.applyImpactDamage(impactSpeed, !angleOk ? 12 : 0);
+          if (verticalImpact > 18 || !angleOk) {
+            this.applyImpactDamage(verticalImpact, !angleOk ? 12 : 0);
+          }
           return true;
         }
       }
@@ -1067,7 +1193,9 @@ export class GameEngine {
     for (let ty = minTy; ty <= maxTy; ty++) {
       for (let tx = minTx; tx <= maxTx; tx++) {
         const t = this.world.getTile(tx, ty);
-        if (t === TILE.AIR) continue;
+        // PAD tiles are a thin platform already handled by the pad-surface check above.
+        // Treating them as rock made their edges invisible walls that could insta-kill.
+        if (t === TILE.AIR || t === TILE.PAD) continue;
 
         const rx = tx * TILE_SIZE;
         const ry = ty * TILE_SIZE;
@@ -1109,6 +1237,36 @@ export class GameEngine {
         this.spawnSparkBurst(l.x, l.y, '#ff3864', 26);
         this.spawnSparkBurst(l.x, l.y, '#ffcf54', 18);
         this.triggerGameOver('HIGH-VELOCITY IMPACT');
+        this.cb.onHudUpdate(this);
+        return true;
+      }
+
+      // Safe gentle touchdown on natural ground (top-facing terrain, safe speed & angle -> land without refuel/heal!)
+      const angleOk = Math.abs(l.angle) <= l.safeLandingAngle;
+      if (uy < -0.65 && l.vy >= -6 && impactSpeed <= l.safeLandingSpeed && angleOk) {
+        const centerTx = Math.floor(l.x / TILE_SIZE);
+        let groundTy = Math.floor((l.y + 8.5) / TILE_SIZE);
+        // Find exact solid tile top right beneath the lander
+        for (let ty = Math.max(0, groundTy - 1); ty <= groundTy + 1; ty++) {
+          if (
+            this.world.getTile(centerTx, ty) !== TILE.AIR ||
+            this.world.getTile(Math.floor((l.x - 4) / TILE_SIZE), ty) !== TILE.AIR ||
+            this.world.getTile(Math.floor((l.x + 4) / TILE_SIZE), ty) !== TILE.AIR
+          ) {
+            groundTy = ty;
+            break;
+          }
+        }
+        const groundY = groundTy * TILE_SIZE;
+        l.y = groundY - 8;
+        l.vx = 0;
+        l.vy = 0;
+        l.angle = 0;
+        l.angVel = 0;
+        l.landedGround = true;
+        this.audio.playLanding();
+        this.spawnLandingDust(l.x, groundY);
+        this.saveRunAutoSave();
         this.cb.onHudUpdate(this);
         return true;
       }
@@ -1312,9 +1470,9 @@ export class GameEngine {
       cb.angle = 0;
     }
 
-    // When docked on a pad, let the crate rest neatly on the pad surface right below the lander!
-    if (l.landedPad) {
-      const restY = l.landedPad.y - 2.6;
+    // When docked on a pad or landed on ground, let the crate rest neatly right below the lander!
+    if (l.landedPad || l.landedGround) {
+      const restY = l.landedPad ? l.landedPad.y - 2.6 : l.y + 5.4;
       cb.x += (l.x - cb.x) * Math.min(1, 14 * dt);
       cb.y += (restY - cb.y) * Math.min(1, 14 * dt);
       cb.vx = 0;
@@ -1323,11 +1481,11 @@ export class GameEngine {
       return;
     }
 
-    // Lunar gravity + subtle drag on the hanging package
-    cb.vy += GRAVITY * dt;
-    const drag = Math.pow(0.72, dt);
-    cb.vx *= drag;
-    cb.vy *= Math.pow(0.88, dt);
+    // Lunar gravity + drag on the hanging package (heavier fluid drag when submerged in ocean or pond!)
+    const cbInWater = Boolean(this.getWaterAt(cb.x, cb.y));
+    cb.vy += (cbInWater ? GRAVITY * 0.55 : GRAVITY) * dt;
+    cb.vx *= Math.pow(cbInWater ? 0.08 : 0.72, dt);
+    cb.vy *= Math.pow(cbInWater ? 0.14 : 0.88, dt);
 
     cb.x += cb.vx * dt;
     cb.y += cb.vy * dt;
@@ -1455,6 +1613,34 @@ export class GameEngine {
         if (this.world.getTile(tx, ty) !== TILE.AIR) {
           this.spawnSparkBurst(m.x, m.y, '#ff59a3', 10);
           this.spawnSparkBurst(m.x, m.y, '#ffcf54', 7);
+
+          // 1 in 10 chance for a crashing meteor to leave behind a gleaming Crystal!
+          if (Math.random() < 0.1) {
+            const spd = Math.hypot(m.vx, m.vy) || 1;
+            let cx = m.x;
+            let cy = m.y - 8;
+            for (let step = 1; step <= 4; step++) {
+              const candX = m.x - (m.vx / spd) * (step * 5);
+              const candY = m.y - (m.vy / spd) * (step * 5) - 2;
+              if (this.world.getTile(Math.floor(candX / TILE_SIZE), Math.floor(candY / TILE_SIZE)) === TILE.AIR) {
+                cx = candX;
+                cy = candY;
+                break;
+              }
+            }
+            this.world.collectibles.push({
+              id: `meteor_${Date.now()}_${Math.floor(Math.random() * 100000)}`,
+              x: cx,
+              y: cy,
+              amount: 1,
+              collected: false,
+              bobPhase: Math.random() * Math.PI * 2,
+              fromMeteor: true
+            });
+            this.spawnSparkBurst(cx, cy, '#00f5ff', 14);
+            this.addPopup(cx, cy - 10, 'METEOR CRYSTAL ◆', '#00f5ff');
+          }
+
           const dCam = Math.hypot(m.x - this.camera.x, m.y - this.camera.y);
           if (dCam < 220) {
             this.shake = Math.max(this.shake, 2.2);
@@ -1466,7 +1652,8 @@ export class GameEngine {
       }
 
       // Splash into ocean or fall off bottom
-      if (m.y >= this.world.seaLevelPx && (m.x < 16 * TILE_SIZE || m.x > this.world.widthPx - 16 * TILE_SIZE)) {
+      const meteorShorePx = (this.world.shorelineDist || 30) * TILE_SIZE;
+      if (m.y >= this.world.seaLevelPx && (m.x < meteorShorePx || m.x > this.world.widthPx - meteorShorePx)) {
         this.spawnSparkBurst(m.x, this.world.seaLevelPx, '#00f5ff', 8);
         this.meteors.splice(i, 1);
         continue;
@@ -1516,19 +1703,20 @@ export class GameEngine {
       }
       if (!active) continue;
 
+      const ps = p.scale ?? 1;
       if (p.type === 'tree_large' || p.type === 'tree_tall' || p.type === 'bush') {
         const cx = p.x + 4;
-        const cy = p.y - (p.type === 'bush' ? 4 : 15);
-        const hitR = p.type === 'bush' ? 11 : 14;
+        const cy = p.y - (p.type === 'bush' ? 4 : 15) * ps;
+        const hitR = (p.type === 'bush' ? 11 : 14) * ps;
         if (Math.hypot(l.x - cx, l.y - cy) < hitR) {
           p.rustleCd = 0.28;
           this.spawnTreeLeaves(cx, cy, l.vx, l.vy, p.type === 'bush' ? 5 : 8);
         }
       } else if (p.type === 'palm_left' || p.type === 'palm_right') {
-        const dir = p.type === 'palm_left' ? -1 : 1;
-        const cx = p.x + 4 + dir * 6.5;
-        const cy = p.y - 22;
-        if (Math.hypot(l.x - cx, l.y - cy) < 14) {
+        const dir = (p.type === 'palm_left' ? -1 : 1) * (p.flip ? -1 : 1);
+        const cx = p.x + 4 + dir * 6.5 * ps;
+        const cy = p.y - 22 * ps;
+        if (Math.hypot(l.x - cx, l.y - cy) < 14 * ps) {
           p.rustleCd = 0.55;
           this.spawnPalmCoconuts(cx, cy, l.vx, l.vy);
         }
@@ -1713,7 +1901,7 @@ export class GameEngine {
 
   updateParticles(dt) {
     // Ambient floating surface pollen / cave bioluminescent spores / cosmic stardust — full zoomed viewport, open air only!
-    const zoom = Math.max(0.4, this.camera.zoom || 1.0);
+    const zoom = Math.max(0.28, this.camera.zoom || 1.0);
     const viewW = this.renderer.vw / zoom;
     const viewH = this.renderer.vh / zoom;
     const maxParticles = Math.min(190, Math.round(95 / Math.sqrt(zoom)));

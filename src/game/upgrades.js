@@ -182,13 +182,6 @@ export const PERK_POOL = [
     apply: (run) => { run.payoutMult *= 1.3; }
   },
   {
-    id: 'spore_sails',
-    name: 'SPORE VENTS SAIL',
-    tag: 'CAVES',
-    desc: 'Cave updrafts give 2x lift and recharge fuel while hovering inside them.',
-    apply: (run) => { run.perks.sporeSails = true; }
-  },
-  {
     id: 'reinforced_hull',
     name: 'COMPOSITE PLATING',
     tag: 'HULL',
@@ -390,7 +383,7 @@ export function createInitialRunStats() {
 
 export function rollPerkChoices(runStats, count = 3) {
   const available = PERK_POOL.filter((p) => {
-    if (['floodlight', 'shock_bay', 'spore_sails', 'eco_burn'].includes(p.id) && runStats.perkList.includes(p.id)) {
+    if (['floodlight', 'shock_bay', 'eco_burn'].includes(p.id) && runStats.perkList.includes(p.id)) {
       return false;
     }
     return true;

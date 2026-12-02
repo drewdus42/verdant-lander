@@ -626,6 +626,9 @@ function drawCargo(ctx, x, y, style) {
 function drawProp(ctx, p, time) {
   ctx.save();
   ctx.translate(p.x + 4, p.y);
+  const scaleY = p.scale ?? 1;
+  const scaleX = scaleY * (p.wide ?? 1) * (p.flip ? -1 : 1);
+  if (scaleX !== 1 || scaleY !== 1) ctx.scale(scaleX, scaleY);
   const sway = Math.sin(time * 1.8 + p.x * 0.05) * 0.7;
 
   if (p.type === 'tree_large') {

@@ -43,12 +43,12 @@ export function generateSector(sectorNum, seedInput) {
   const seed = seedInput || (Date.now() ^ (sectorNum * 2654435761));
   const rand = mulberry32(seed);
 
-  // Progressive sector scaling: wider island, deeper caves, and greater min distance between pads!
+  // Progressive sector scaling: the island gets WIDER with greater pad spacing, but the map
+  // height (and therefore the cave depth) stays fixed so later sectors don't just go deeper.
   const stage = Math.max(0, sectorNum - 1);
-  const cols = Math.min(340, 192 + stage * 36);
-  const rows = Math.min(220, 124 + stage * 22);
+  const cols = Math.min(392, 240 + stage * 36);
+  const rows = 124;
   const minPadHorizDist = Math.min(82, 24 + stage * 14);
-  const caveDepthShift = Math.min(78, stage * 18);
   const tiles = new Uint8Array(cols * rows);
 
   const idx = (x, y) => y * cols + x;
@@ -61,66 +61,141 @@ export function generateSector(sectorNum, seedInput) {
 
   // 1. Generate terraced verdant island heightmap tapering smoothly to beaches & sea level at both ends!
   const surfaceY = new Int32Array(cols);
+
+  const shorelineDist = 30;  // Waterline at distFromEdge === 30; shallow underwater sandbar across 0..29!
+  const beachWidth = 30 + Math.floor(rand() * 10); // Guaranteed minimum 30 columns of sand
+  const beachEnd = shorelineDist + beachWidth;
+  const beachRise = 4 + rand() * 4;                // Sand tops out only 4..8 tiles above sea level
+  const coastalBlendWidth = 28;                    // Wide grassy coastal plain before the inland profile takes over
+  const coastalY = SEA_LEVEL_TILE - beachRise;
+
+  // Per-run terrain DNA: random octaves, terrace size, broad tilt and optional mesa/canyon features,
+  // so every sector silhouette is built from a different profile rather than the same fixed wave.
   const p1 = rand() * Math.PI * 2;
   const p2 = rand() * Math.PI * 2;
   const p3 = rand() * Math.PI * 2;
+  const p4 = rand() * Math.PI * 2;
+  const p5 = rand() * Math.PI * 2;
 
-  const shorelineDist = 16;  // Waterline at distFromEdge === 16; extends gently underwater across 0..15!
-  const beachEnd = 28;       // Gentle sandy beach with palm trees across 16..28
+  const terraceSize = 2 + Math.floor(rand() * 3);
+  const baseAltitude = 26 + rand() * 10;
+  const swell = (rand() - 0.5) * 12;
+  const mountainScale = 0.7 + rand() * 0.9;
+
+  const f1 = 1.6 + rand() * 3.4;
+  const f2 = 4.5 + rand() * 6.5;
+  const f3 = 9 + rand() * 11;
+  const f4 = 17 + rand() * 18;
+  const a1 = (3.0 + rand() * 6.0) * mountainScale;
+  const a2 = (1.5 + rand() * 2.5) * mountainScale;
+  const a3 = (0.8 + rand() * 1.2) * mountainScale;
+  const a4 = (0.3 + rand() * 0.9) * mountainScale;
+
+  // Pick a silhouette archetype so runs don't share the same overall shape
+  const archetype = Math.floor(rand() * 4);
+  const featureCenter = 0.2 + rand() * 0.6;
+  const featureWidth = 0.12 + rand() * 0.14;
+  const featureHeight = 8 + rand() * 14;
+  const featureCenter2 = 0.15 + rand() * 0.7;
+  const featureWidth2 = 0.06 + rand() * 0.12;
+  const featureHeight2 = 4 + rand() * 10;
+
+  const smooth01 = (t) => {
+    const c = Math.max(0, Math.min(1, t));
+    return c * c * (3 - 2 * c);
+  };
+  // Flat-topped landform with steep sides (1 inside, 0 outside)
+  const mesaProfile = (nx, center, halfWidth, edge = 0.3) => {
+    const d = Math.abs(nx - center) / halfWidth;
+    if (d >= 1) return 0;
+    if (d <= 1 - edge) return 1;
+    return 1 - smooth01((d - (1 - edge)) / edge);
+  };
 
   for (let x = 0; x < cols; x++) {
     const distFromEdge = Math.min(x, cols - 1 - x);
     if (distFromEdge < shorelineDist) {
-      // Smoothly slope sandy beach floor UNDER the ocean water all the way to the map edges (no sheer drop-off!)
+      // Long, shallow underwater sandy slope tapering gently out into the Synthwave ocean
       const u = (shorelineDist - distFromEdge) / shorelineDist; // 0 at waterline, 1 at outer map edge
-      const underwaterSlope = Math.round(SEA_LEVEL_TILE + u * 13);
+      const underwaterSlope = Math.round(SEA_LEVEL_TILE + u * 9);
       surfaceY[x] = underwaterSlope;
       continue;
     }
 
     const nx = x / cols;
     let h =
-      38 +
-      Math.sin(nx * Math.PI * 4.5 + p1) * 7.0 +
-      Math.sin(nx * Math.PI * 10 + p2) * 3.2 +
-      Math.cos(nx * Math.PI * 19 + p3) * 1.5;
-    h = Math.round(h / 2) * 2;
+      baseAltitude +
+      Math.sin(nx * Math.PI * f1 + p1) * a1 +
+      Math.sin(nx * Math.PI * f2 + p2) * a2 +
+      Math.cos(nx * Math.PI * f3 + p3) * a3 +
+      Math.sin(nx * Math.PI * f4 + p4) * a4 +
+      Math.sin(nx * Math.PI * 1.15 + p5) * swell;
+
+    if (archetype === 0) {
+      // Raised mesa country
+      h += featureHeight * mesaProfile(nx, featureCenter, featureWidth, 0.28);
+    } else if (archetype === 1) {
+      // Twin peaks separated by a saddle
+      h += featureHeight * mesaProfile(nx, featureCenter, featureWidth, 0.5);
+      h += featureHeight2 * mesaProfile(nx, featureCenter2, featureWidth2, 0.55);
+    } else if (archetype === 2) {
+      // High shoulders with a deep gorge slicing through the island
+      const shoulder = featureCenter === featureCenter2 ? featureCenter + 0.2 : featureCenter;
+      h += featureHeight * 0.45 * mesaProfile(nx, shoulder, featureWidth * 1.2, 0.5);
+      h -= (featureHeight + 4) * mesaProfile(nx, featureCenter2, featureWidth2, 0.35);
+    } else {
+      // Broad valley basin between rolling highlands
+      h -= featureHeight * 0.85 * mesaProfile(nx, featureCenter, featureWidth, 0.55);
+    }
+
+    // Soft ceiling keeps peaks rounded and varied instead of clamping into flat-topped mesas
+    if (h > 48) h = 48 + (h - 48) * 0.35;
+    if (h < 27) h = 27 - (27 - h) * 0.35;
+    h = Math.round(h / terraceSize) * terraceSize;
 
     if (distFromEdge < beachEnd) {
-      // Gentle sandy beach slope tapering gracefully down into sea level
-      const t = (distFromEdge - shorelineDist) / (beachEnd - shorelineDist); // 0 at waterline, 1 at inland edge
+      // Gentle sandy ramp: sea level -> a low coastal shelf (5..10 tiles above water) only.
+      // The beach never climbs to the inland profile height, so it can't become a steep sand cliff.
+      const t = (distFromEdge - shorelineDist) / beachWidth; // 0 at waterline, 1 at inland edge
       const smooth = t * t * (3 - 2 * t);
-      h = Math.round(SEA_LEVEL_TILE - smooth * 9);
-    } else if (distFromEdge < beachEnd + 8) {
-      const t = (distFromEdge - beachEnd) / 8;
-      const coastalY = SEA_LEVEL_TILE - 9;
-      h = Math.round(coastalY * (1 - t) + h * t);
+      h = Math.round(SEA_LEVEL_TILE * (1 - smooth) + coastalY * smooth);
+    } else if (distFromEdge < beachEnd + coastalBlendWidth) {
+      // Wide coastal plain: ease from the low beach shelf into this run's inland silhouette
+      // instead of slamming a cliff straight down behind the sand.
+      const t = (distFromEdge - beachEnd) / coastalBlendWidth;
+      const smooth = t * t * (3 - 2 * t);
+      h = Math.round(coastalY * (1 - smooth) + h * smooth);
     }
 
     surfaceY[x] = Math.max(24, Math.min(SEA_LEVEL_TILE, Math.round(h)));
   }
 
-  // Reserve flat central Home Base plateau (x: 88..104)
-  const baseX = Math.floor(cols / 2);
-  const baseY = 38;
-  for (let x = baseX - 10; x <= baseX + 10; x++) {
+  // Carve the flat Home Base plateau into whichever landform this run generated
+  const baseX = Math.max(
+    beachEnd + 30,
+    Math.min(cols - beachEnd - 30, Math.floor(cols * (0.36 + rand() * 0.28)))
+  );
+  const baseHalf = 8 + Math.floor(rand() * 5);
+  const baseY = Math.max(30, Math.min(46, surfaceY[baseX]));
+  for (let x = baseX - baseHalf; x <= baseX + baseHalf; x++) {
     surfaceY[x] = baseY;
   }
   // Smooth slopes leading out from Base
-  for (let d = 1; d <= 6; d++) {
-    const t = d / 7;
-    surfaceY[baseX - 10 - d] = Math.round(baseY * (1 - t) + surfaceY[baseX - 10 - d] * t);
-    surfaceY[baseX + 10 + d] = Math.round(baseY * (1 - t) + surfaceY[baseX + 10 + d] * t);
+  for (let d = 1; d <= 7; d++) {
+    const t = d / 8;
+    surfaceY[baseX - baseHalf - d] = Math.round(baseY * (1 - t) + surfaceY[baseX - baseHalf - d] * t);
+    surfaceY[baseX + baseHalf + d] = Math.round(baseY * (1 - t) + surfaceY[baseX + baseHalf + d] * t);
   }
 
-  // Fill terrain: sandy beach (above AND extending smoothly underwater!), surface rock inland, cave rock below
+  // Fill terrain: thin sandy beach cap (1/3 depth = 2 tiles!), surface rock inland, cave rock below
+  const BEACH_DEPTH = 2;
   for (let x = 0; x < cols; x++) {
     const distFromEdge = Math.min(x, cols - 1 - x);
     const isBeachCol = distFromEdge < beachEnd;
     for (let y = 0; y < rows; y++) {
       if (y < surfaceY[x]) {
         set(x, y, TILE.AIR);
-      } else if (isBeachCol && y < surfaceY[x] + 7) {
+      } else if (isBeachCol && y < surfaceY[x] + BEACH_DEPTH) {
         set(x, y, TILE.BEACH);
       } else if (distFromEdge < shorelineDist) {
         // Solid seabed below underwater sand
@@ -163,41 +238,42 @@ export function generateSector(sectorNum, seedInput) {
   }
 
   // 2. Design Underground Crystal Cavern Network (spread horizontally & progressively deeper per sector!)
-  const interiorSpan = cols - 68; // Safe inland span between left & right beaches
+  const inlandMin = beachEnd + 4;
+  const interiorSpan = cols - inlandMin * 2; // Safe inland span between left & right beaches
   const sinkholeXs = [
-    Math.floor(36 + interiorSpan * 0.14 + (rand() - 0.5) * 10),
-    Math.floor(36 + interiorSpan * 0.84 + (rand() - 0.5) * 10),
-    Math.floor(36 + interiorSpan * 0.36 + (rand() - 0.5) * 10)
+    Math.floor(inlandMin + interiorSpan * 0.14 + (rand() - 0.5) * 10),
+    Math.floor(inlandMin + interiorSpan * 0.84 + (rand() - 0.5) * 10),
+    Math.floor(inlandMin + interiorSpan * 0.36 + (rand() - 0.5) * 10)
   ].map((sx) => {
     // Never place a sinkhole mouth on top of central Home Base plateau
     if (Math.abs(sx - baseX) < 18) return sx < baseX ? baseX - 20 : baseX + 20;
-    return Math.max(34, Math.min(cols - 35, sx));
+    return Math.max(inlandMin, Math.min(cols - 1 - inlandMin, sx));
   });
 
   const maxChamberY = rows - 18;
   const clampCaveY = (y) => Math.max(72, Math.min(maxChamberY, Math.round(y)));
 
-  // Primary cave chambers shift progressively deeper and wider apart with higher sectors!
+  // Primary cave chambers keep the same vertical band in every sector; only their spacing grows.
   const chambers = [
     {
       x: sinkholeXs[0] + 2,
-      y: clampCaveY(78 + caveDepthShift * 0.55 + rand() * 8),
+      y: clampCaveY(78 + rand() * 8),
       rx: 15,
       ry: 11,
       skylight: true,
       tier: 1
     },
     {
-      x: Math.floor(36 + interiorSpan * 0.34 + (rand() - 0.5) * 10),
-      y: clampCaveY(88 + caveDepthShift * 0.8 + rand() * 10),
+      x: Math.floor(inlandMin + interiorSpan * 0.34 + (rand() - 0.5) * 10),
+      y: clampCaveY(88 + rand() * 10),
       rx: 17,
       ry: 12,
       skylight: true,
       tier: 1
     },
     {
-      x: Math.floor(36 + interiorSpan * 0.58 + (rand() - 0.5) * 10),
-      y: clampCaveY(96 + caveDepthShift * 1.0 + rand() * 10),
+      x: Math.floor(inlandMin + interiorSpan * 0.58 + (rand() - 0.5) * 10),
+      y: clampCaveY(96 + rand() * 10),
       rx: 18,
       ry: 12,
       skylight: false,
@@ -205,15 +281,15 @@ export function generateSector(sectorNum, seedInput) {
     },
     {
       x: sinkholeXs[1] - 2,
-      y: clampCaveY(78 + caveDepthShift * 0.55 + rand() * 10),
+      y: clampCaveY(78 + rand() * 10),
       rx: 16,
       ry: 11,
       skylight: true,
       tier: 1
     },
     {
-      x: Math.floor(36 + interiorSpan * 0.88 + (rand() - 0.5) * 8),
-      y: clampCaveY(94 + caveDepthShift * 0.95 + rand() * 10),
+      x: Math.floor(inlandMin + interiorSpan * 0.88 + (rand() - 0.5) * 8),
+      y: clampCaveY(94 + rand() * 10),
       rx: 15,
       ry: 10,
       skylight: false,
@@ -221,20 +297,20 @@ export function generateSector(sectorNum, seedInput) {
     }
   ];
 
-  // In Sector 2+, carve an additional deep abyssal cavern tier near the bottom of the expanded map!
+  // In Sector 2+, add two extra side caverns at the SAME depth band (no deeper caves, just more of them).
   if (stage >= 1) {
     chambers.push(
       {
-        x: Math.floor(36 + interiorSpan * 0.22 + (rand() - 0.5) * 10),
-        y: clampCaveY(rows - 22 + (rand() - 0.5) * 6),
+        x: Math.floor(inlandMin + interiorSpan * 0.22 + (rand() - 0.5) * 10),
+        y: clampCaveY(90 + (rand() - 0.5) * 10),
         rx: 17,
         ry: 11,
         skylight: false,
         tier: 3
       },
       {
-        x: Math.floor(36 + interiorSpan * 0.76 + (rand() - 0.5) * 10),
-        y: clampCaveY(rows - 20 + (rand() - 0.5) * 6),
+        x: Math.floor(inlandMin + interiorSpan * 0.76 + (rand() - 0.5) * 10),
+        y: clampCaveY(96 + (rand() - 0.5) * 10),
         rx: 17,
         ry: 11,
         skylight: false,
@@ -245,7 +321,13 @@ export function generateSector(sectorNum, seedInput) {
 
   // Clamp chamber X safely inboard from ocean beaches
   for (const ch of chambers) {
-    ch.x = Math.max(36, Math.min(cols - 37, Math.round(ch.x)));
+    ch.x = Math.max(inlandMin, Math.min(cols - 1 - inlandMin, Math.round(ch.x)));
+  }
+
+  // Randomize cavern proportions run-to-run so cave layouts feel different too
+  for (const ch of chambers) {
+    ch.rx = Math.max(11, Math.round(ch.rx * (0.8 + rand() * 0.48)));
+    ch.ry = Math.max(8, Math.round(ch.ry * (0.82 + rand() * 0.42)));
   }
 
   // Carve sinkhole shafts down to upper chambers
@@ -272,7 +354,7 @@ export function generateSector(sectorNum, seedInput) {
     const b = chambers[i + 1];
     carveTunnel(a.x, a.y + 1, b.x, b.y + 1, 5.4, 4.8);
   }
-  // Connect deep abyssal chambers in Sector 2+ via dramatic winding shafts!
+  // Connect the extra side chambers in Sector 2+ through winding cross-passages.
   if (stage >= 1) {
     const deepLeft = chambers[5];
     const deepRight = chambers[6];
@@ -372,9 +454,9 @@ export function generateSector(sectorNum, seedInput) {
   // Pad 0: Home Base Pad
   flattenAndPlacePad(baseX, baseY, 9, false, true, 'BASE');
 
-  // Surface Outpost Pads — spread progressively farther horizontally in higher sectors!
+  // Surface Outpost Pads — spread progressively farther horizontally in higher sectors, safely inland of the beaches!
   const minSurfaceDist = minPadHorizDist;
-  const surfaceFracs = [0.16, 0.84, 0.29, 0.71];
+  const surfaceFracs = [0.27, 0.73, 0.37, 0.63];
   const shuffledSurfaceNames = [...SURFACE_PAD_NAMES].sort(() => rand() - 0.5);
   let surfCount = 0;
   for (const frac of surfaceFracs) {
@@ -384,7 +466,7 @@ export function generateSector(sectorNum, seedInput) {
     for (const sx of sinkholeXs) {
       if (Math.abs(px - sx) < 15) px += px < sx ? -15 : 15;
     }
-    px = Math.max(30, Math.min(cols - 31, px));
+    px = Math.max(inlandMin, Math.min(cols - 1 - inlandMin, px));
 
     // Enforce progressive minimum horizontal distance from Base AND all existing surface pads!
     const tooCloseToSurfacePad = (candX) =>
@@ -395,7 +477,7 @@ export function generateSector(sectorNum, seedInput) {
       let shifted = px;
       for (let step = 0; step < 30; step++) {
         shifted += dir * 3;
-        if (shifted < 30 || shifted > cols - 31) break;
+        if (shifted < inlandMin || shifted > cols - 1 - inlandMin) break;
         if (!tooCloseToSurfacePad(shifted) && !sinkholeXs.some((sx) => Math.abs(shifted - sx) < 12)) {
           px = shifted;
           break;
@@ -494,46 +576,585 @@ export function generateSector(sectorNum, seedInput) {
     }
   }
 
-  // 6. Populate Scenic Props (Trees, Bushes, Ferns, Stalactites, Skylight Beams, Crystals, Updrafts)
+  // Dissolve tiny disconnected terrain chunks (floating slivers left by cave/sinkhole carving).
+  // The island itself is one huge connected body, so a small detached component can only be an
+  // accidental floating block. Never touches components that carry a landing pad.
+  const dissolveTinyChunks = () => {
+    const MIN_CHUNK_TILES = 50;
+    const MAX_SLIVER_TILES = 200;
+    const chunkSeen = new Uint8Array(cols * rows);
+    const stack = [];
+    const chunk = [];
+
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const start = idx(x, y);
+        if (chunkSeen[start] || tiles[start] === TILE.AIR) continue;
+
+        chunk.length = 0;
+        stack.length = 0;
+        stack.push(start);
+        chunkSeen[start] = 1;
+        let hasPad = false;
+        let minX = x;
+        let maxX = x;
+        let minY = y;
+        let maxY = y;
+
+        while (stack.length > 0) {
+          const c = stack.pop();
+          chunk.push(c);
+          if (tiles[c] === TILE.PAD) hasPad = true;
+          const cx = c % cols;
+          const cy = (c - cx) / cols;
+          if (cx < minX) minX = cx;
+          if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy;
+          if (cy > maxY) maxY = cy;
+
+          if (cx > 0 && tiles[c - 1] !== TILE.AIR && !chunkSeen[c - 1]) {
+            chunkSeen[c - 1] = 1;
+            stack.push(c - 1);
+          }
+          if (cx < cols - 1 && tiles[c + 1] !== TILE.AIR && !chunkSeen[c + 1]) {
+            chunkSeen[c + 1] = 1;
+            stack.push(c + 1);
+          }
+          if (cy > 0 && tiles[c - cols] !== TILE.AIR && !chunkSeen[c - cols]) {
+            chunkSeen[c - cols] = 1;
+            stack.push(c - cols);
+          }
+          if (cy < rows - 1 && tiles[c + cols] !== TILE.AIR && !chunkSeen[c + cols]) {
+            chunkSeen[c + cols] = 1;
+            stack.push(c + cols);
+          }
+        }
+
+        const bboxW = maxX - minX + 1;
+        const bboxH = maxY - minY + 1;
+        const tooSmall = chunk.length < MIN_CHUNK_TILES;
+        const thinSliver = chunk.length < MAX_SLIVER_TILES && (bboxW <= 2 || bboxH <= 2);
+        if (!hasPad && (tooSmall || thinSliver)) {
+          for (const c of chunk) tiles[c] = TILE.AIR;
+        }
+      }
+    }
+  };
+
+  dissolveTinyChunks();
+
+  // 5.5. Algorithmic Water: contained ponds are built first, then waterfalls are derived from
+  //      real terrain above them (cave ceilings / cliff lips). No free-floating springs or flood sheets.
+  // waterGrid codes:
+  //   0     = dry air
+  //   1..7  = horizontal flowing water (Minecraft tapered depth 7 down to 1!)
+  //   8     = vertical falling waterfall column
+  //   9     = contained still pond water (same Synthwave water as the ocean!)
+  const waterGrid = new Uint8Array(cols * rows);
+  const waterDir = new Int8Array(cols * rows); // -1 flowing left, +1 flowing right, 0 vertical/still
+
+  const getWater = (x, y) => (inBounds(x, y) ? waterGrid[idx(x, y)] : 0);
+  const setWater = (x, y, val, dir = 0) => {
+    if (!inBounds(x, y)) return;
+    const k = idx(x, y);
+    waterGrid[k] = val;
+    if (dir !== 0 || val >= 8) waterDir[k] = dir;
+  };
+
+  const isRockSolid = (tx, ty) => {
+    if (!inBounds(tx, ty)) return true;
+    return get(tx, ty) !== TILE.AIR;
+  };
+
+  // Never let water flow directly onto landing pads or domes — and never treat pad airspace as solid floor!
+  const isPadDryZone = (tx, ty) =>
+    pads.some(
+      (p) =>
+        tx >= (p.shelfLeft ?? p.tileX - 3) - 1 &&
+        tx <= (p.shelfRight ?? p.tileX + p.tileW + 2) + 1 &&
+        ty >= p.tileY - 5 &&
+        ty <= p.tileY + 1
+    );
+
+  const isPadColumn = (tx, ty) =>
+    pads.some(
+      (p) =>
+        tx >= (p.shelfLeft ?? p.tileX - 3) - 1 &&
+        tx <= (p.shelfRight ?? p.tileX + p.tileW + 2) + 1 &&
+        ty <= p.tileY + 1 &&
+        ty >= p.tileY - 12
+    );
+
+  const isOceanCell = (tx, ty) =>
+    ty >= SEA_LEVEL_TILE && (tx < shorelineDist || tx >= cols - shorelineDist);
+
+  // Ponds are the primary water feature: find natural contained basins and fill them first.
+  // Waterfalls are then derived FROM the terrain around/above each pond (a cliff lip or a rock
+  // ceiling) so a fall never hangs in open sky or turns into a wide flood sheet.
+  const POND_MAX_WIDTH = 24;
+  const POND_MAX_DEPTH = 4;
+  const ponds = [];
+
+  const isDryCell = (tx, ty) => isPadColumn(tx, ty) || isPadDryZone(tx, ty);
+
+  const fillStillWater = (tx, ty) => {
+    if (!inBounds(tx, ty)) return false;
+    if (get(tx, ty) !== TILE.AIR || isDryCell(tx, ty) || getWater(tx, ty) !== 0) return false;
+    setWater(tx, ty, 9, 0);
+    return true;
+  };
+
+  // Flood a walled basin from its water level down through the connected air pocket. The
+  // level row must be a single contained span, and the whole pocket is mapped before any
+  // water is placed so an oversized/deeply-draining pocket is simply left dry.
+  const fillPondBasin = (level, lx, rx) => {
+    if (lx <= 2 || rx >= cols - 3 || rx - lx + 1 > POND_MAX_WIDTH) return false;
+    if (!isRockSolid(lx - 1, level) || !isRockSolid(rx + 1, level)) return false;
+
+    const maxCells = 80;
+    const maxDrop = POND_MAX_DEPTH + 1;
+    const cells = [];
+    const seen = new Set();
+    const stack = [];
+    for (let px = lx; px <= rx; px++) stack.push([px, level]);
+
+    while (stack.length > 0) {
+      const [px, row] = stack.pop();
+      if (px < lx || px > rx || row < level || row >= rows - 5) continue;
+      const k = row * cols + px;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (get(px, row) !== TILE.AIR || isDryCell(px, row)) continue;
+      // A pocket that keeps draining deeper is a shaft, not a pond - leave it dry.
+      if (row > level + maxDrop) return false;
+
+      cells.push([px, row]);
+      if (cells.length > maxCells) return false;
+      stack.push([px - 1, row], [px + 1, row], [px, row - 1], [px, row + 1]);
+    }
+    if (cells.length === 0) return false;
+
+    for (const [px, row] of cells) setWater(px, row, 9, 0);
+    return true;
+  };
+
+  // Keep the airspace directly over a pond free of rock: cave ledges, arches and floor shelves
+  // must never overhang the water. Only rows ABOVE the water surface are touched, so the rim
+  // at the water line still contains the pond.
+  const clearPondOverhang = (topTy, lx, rx, height) => {
+    const clearL = Math.max(3, lx - 1);
+    const clearR = Math.min(cols - 4, rx + 1);
+    for (let ty = topTy - 1; ty >= Math.max(5, topTy - height); ty--) {
+      for (let tx = clearL; tx <= clearR; tx++) {
+        if (get(tx, ty) === TILE.AIR) continue;
+        if (get(tx, ty) === TILE.PAD || isDryCell(tx, ty)) continue;
+        set(tx, ty, TILE.AIR);
+      }
+    }
+  };
+
+  // --- A. Surface ponds: fill shallow natural valleys up to a contained water level ---
+  const surfaceBasins = [];
+  const seenSurfaceBasins = new Set();
+  const surfaceInnerL = inlandMin + 3;
+  const surfaceInnerR = cols - inlandMin - 4;
+
+  for (let x0 = surfaceInnerL; x0 <= surfaceInnerR; x0++) {
+    const floorY = surfaceY[x0];
+    if (floorY <= 24 || floorY >= SEA_LEVEL_TILE - 2) continue;
+
+    for (let depth = POND_MAX_DEPTH; depth >= 2; depth--) {
+      const level = floorY - depth;
+      if (level < 20) continue;
+
+      let lx = x0;
+      let rx = x0;
+      while (lx > surfaceInnerL && surfaceY[lx - 1] > level) lx--;
+      while (rx < surfaceInnerR && surfaceY[rx + 1] > level) rx++;
+      if (lx === surfaceInnerL || rx === surfaceInnerR) continue;
+
+      const width = rx - lx + 1;
+      if (width < 3 || width > POND_MAX_WIDTH) continue;
+      if (sinkholeXs.some((sx) => rx >= sx - 5 && lx <= sx + 5)) continue;
+      if (pads.some((p) => !p.isCave && rx >= p.shelfLeft - 1 && lx <= p.shelfRight + 1)) continue;
+
+      let sealedTop = true;
+      for (let px = lx; px <= rx; px++) {
+        if (surfaceY[px] <= level || get(px, level) !== TILE.AIR || isDryCell(px, level)) {
+          sealedTop = false;
+          break;
+        }
+      }
+      // Carved sinkholes or overhangs can open the basin sideways - reject any leaky rim
+      if (sealedTop) {
+        let airL = x0;
+        let airR = x0;
+        while (airL > surfaceInnerL && get(airL - 1, level) === TILE.AIR && !isDryCell(airL - 1, level)) airL--;
+        while (airR < surfaceInnerR && get(airR + 1, level) === TILE.AIR && !isDryCell(airR + 1, level)) airR++;
+        if (airL !== lx || airR !== rx) sealedTop = false;
+      }
+      if (!sealedTop) continue;
+
+      const key = `${level}:${lx}:${rx}`;
+      if (seenSurfaceBasins.has(key)) continue;
+      seenSurfaceBasins.add(key);
+      surfaceBasins.push({
+        x0,
+        lx,
+        rx,
+        level,
+        floorY,
+        center: Math.round((lx + rx) / 2),
+        score: depth * width + rand() * 3
+      });
+      break;
+    }
+  }
+
+  surfaceBasins.sort((a, b) => b.score - a.score);
+  const chosenSurfaceBasins = [];
+  for (const basin of surfaceBasins) {
+    if (chosenSurfaceBasins.length >= 2) break;
+    if (chosenSurfaceBasins.some((b) => Math.abs(b.center - basin.center) < 26)) continue;
+    chosenSurfaceBasins.push(basin);
+  }
+
+  for (const basin of chosenSurfaceBasins) {
+    clearPondOverhang(basin.level, basin.lx, basin.rx, 5);
+    if (fillPondBasin(basin.level, basin.lx, basin.rx)) {
+      ponds.push({ isCave: false, topTy: basin.level, lx: basin.lx, rx: basin.rx });
+    }
+  }
+
+  // --- B. Cave ponds: sink a shallow pool into a flat cave floor, then fill it ---
+  const cavePondSites = [];
+  for (const ch of [...chambers].sort(() => rand() - 0.5)) {
+    if (cavePondSites.length >= 2) break;
+    for (let tries = 0; tries < 20; tries++) {
+      const halfW = 3 + Math.floor(rand() * 3);
+      const cx = Math.round(ch.x + (rand() - 0.5) * ch.rx * 1.1);
+      if (cx - halfW - 2 < inlandMin + 4 || cx + halfW + 2 > cols - inlandMin - 5) continue;
+      if (cavePondSites.some((site) => Math.abs(site.cx - cx) < 18)) continue;
+
+      let fy = Math.round(ch.y + ch.ry * 0.6);
+      while (fy < rows - 10 && get(cx, fy) === TILE.AIR) fy++;
+      if (fy >= rows - 10) continue;
+
+      // Pool cavity: 3 rows deep; the top row stays dry so the water sits below the rim
+      if (get(cx, fy - 1) !== TILE.AIR) continue;
+      let solidCavity = true;
+      for (let px = cx - halfW; px <= cx + halfW && solidCavity; px++) {
+        for (let d = 0; d <= 4; d++) {
+          const t = get(px, fy + d);
+          if (t === TILE.AIR || t === TILE.PAD) solidCavity = false;
+        }
+      }
+      if (!solidCavity) continue;
+
+      // Rock rims on both sides keep the pool contained AND keep the floor slab below
+      // the carved basin attached to the surrounding cave rock (no floating slivers).
+      for (let d = 0; d <= 3 && solidCavity; d++) {
+        if (get(cx - halfW - 1, fy + d) === TILE.AIR || get(cx + halfW + 1, fy + d) === TILE.AIR) {
+          solidCavity = false;
+        }
+      }
+      if (!solidCavity) continue;
+
+      if (
+        pads.some(
+          (p) =>
+            Math.abs(p.tileY - fy) < 12 &&
+            cx + halfW + 2 >= (p.shelfLeft ?? p.tileX - 3) &&
+            cx - halfW - 2 <= (p.shelfRight ?? p.tileX + p.tileW + 2)
+        )
+      ) {
+        continue;
+      }
+
+      cavePondSites.push({ cx, fy, halfW });
+      break;
+    }
+  }
+
+  for (const site of cavePondSites) {
+    const { cx, fy, halfW } = site;
+    for (let px = cx - halfW; px <= cx + halfW; px++) {
+      for (let d = 0; d <= 2; d++) set(px, fy + d, TILE.AIR);
+    }
+    clearPondOverhang(fy + 1, cx - halfW, cx + halfW, 7);
+  }
+  // Carving can leave a one-row sliver hanging above the new pool; clean those up before filling
+  dissolveTinyChunks();
+
+  for (const site of cavePondSites) {
+    const { cx, fy, halfW } = site;
+    let intact = isRockSolid(cx - halfW - 1, fy + 1) && isRockSolid(cx + halfW + 1, fy + 1);
+    for (let px = cx - halfW; px <= cx + halfW && intact; px++) {
+      if (get(px, fy + 1) !== TILE.AIR || get(px, fy + 2) !== TILE.AIR) intact = false;
+    }
+    if (!intact) continue;
+    for (let px = cx - halfW; px <= cx + halfW; px++) {
+      fillStillWater(px, fy + 1);
+      fillStillWater(px, fy + 2);
+    }
+    ponds.push({ isCave: true, topTy: fy + 1, lx: cx - halfW, rx: cx + halfW });
+  }
+
+  // --- C. Waterfalls: poured from the cliff lip or rock ceiling that actually sits above the pond ---
+  const canCarveFall = (tx, fromTy, toTy) => {
+    if (toTy - fromTy < 3) return false;
+    for (let ty = fromTy; ty < toTy; ty++) {
+      if (!inBounds(tx, ty) || get(tx, ty) !== TILE.AIR || isDryCell(tx, ty)) return false;
+      if (getWater(tx, ty) !== 0) return false;
+    }
+    return true;
+  };
+
+  const carveFall = (tx, fromTy, toTy) => {
+    for (let ty = fromTy; ty < toTy; ty++) setWater(tx, ty, 8, 0);
+  };
+
+  const addCliffFall = (pond) => {
+    const sides = [
+      { fallX: pond.lx, wallX: pond.lx - 1 },
+      { fallX: pond.rx, wallX: pond.rx + 1 }
+    ];
+    let best = null;
+    for (const side of sides) {
+      if (side.wallX < 3 || side.wallX >= cols - 3) continue;
+      if (get(side.wallX, pond.topTy) === TILE.AIR) continue;
+      let lipTy = pond.topTy - 1;
+      while (lipTy > 12 && isRockSolid(side.wallX, lipTy)) lipTy--;
+      const drop = pond.topTy - lipTy - 1;
+      if (drop < 3) continue;
+      if (!best || drop > best.drop) best = { fallX: side.fallX, fromTy: lipTy + 1, drop };
+    }
+    if (!best || !canCarveFall(best.fallX, best.fromTy, pond.topTy)) return false;
+    carveFall(best.fallX, best.fromTy, pond.topTy);
+    return true;
+  };
+
+  const addCeilingFall = (pond) => {
+    const order = [];
+    for (let x = pond.lx; x <= pond.rx; x++) order.push(x);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      const swap = order[i];
+      order[i] = order[j];
+      order[j] = swap;
+    }
+
+    const maxRise = pond.isCave ? 48 : 18;
+    for (const x of order) {
+      const floorLimit = Math.max(8, pond.topTy - maxRise);
+      let ceilTy = pond.topTy - 1;
+      while (ceilTy > floorLimit && get(x, ceilTy) === TILE.AIR) ceilTy--;
+      if (ceilTy <= floorLimit || get(x, ceilTy) === TILE.AIR) continue;
+      if (!canCarveFall(x, ceilTy + 1, pond.topTy)) continue;
+      carveFall(x, ceilTy + 1, pond.topTy);
+      return true;
+    }
+    return false;
+  };
+
+  for (const pond of ponds) {
+    // Surface falls read best when they pour off a cliff lip; cave falls read best from the ceiling.
+    if (pond.isCave) {
+      if (!addCeilingFall(pond)) addCliffFall(pond);
+    } else if (!addCliffFall(pond)) {
+      addCeilingFall(pond);
+    } else if (rand() < 0.45) {
+      addCeilingFall(pond);
+    }
+  }
+
+  // Extract Fast Renderable Water Primitives from `waterGrid` ONCE per sector!
+  const pondRuns = [];      // Contiguous horizontal still-pond runs (water === 9)
+  const flowCells = [];     // Minecraft-style tapered horizontal flow cells (water 1..7)
+  const waterfalls = [];    // Merged vertical waterfall columns (water === 8)
+  const caveWaterGlows = [];
+
+  // 1) Still Pond horizontal runs (rendered with the exact same Synthwave ocean water look!)
+  for (let ty = 0; ty < rows; ty++) {
+    let runStart = -1;
+    let runIsTop = false;
+    const flushPondRun = (tx) => {
+      if (runStart < 0) return;
+      pondRuns.push({
+        x0: runStart * TILE_SIZE,
+        x1: tx * TILE_SIZE,
+        y: ty * TILE_SIZE,
+        ty,
+        isTop: runIsTop,
+        isCave: ty >= 52
+      });
+      if (runIsTop && ty >= 52) {
+        caveWaterGlows.push({
+          x: ((runStart + tx) * 0.5) * TILE_SIZE,
+          y: ty * TILE_SIZE + 4,
+          r: Math.max(30, (tx - runStart) * TILE_SIZE * 0.7)
+        });
+      }
+      runStart = -1;
+    };
+
+    for (let tx = 0; tx <= cols; tx++) {
+      const w = tx < cols ? getWater(tx, ty) : 0;
+      const isPond = w === 9;
+      const isTop = isPond && getWater(tx, ty - 1) !== 9;
+      if (isPond) {
+        if (runStart < 0) {
+          runStart = tx;
+          runIsTop = isTop;
+        } else if (isTop !== runIsTop) {
+          flushPondRun(tx);
+          runStart = tx;
+          runIsTop = isTop;
+        }
+      } else {
+        flushPondRun(tx);
+      }
+    }
+  }
+
+  // 2) Minecraft-style tapered horizontal flow cells (1..7) with neighbor levels for smooth sloped top surface!
+  for (let ty = 0; ty < rows; ty++) {
+    for (let tx = 0; tx < cols; tx++) {
+      const lvl = getWater(tx, ty);
+      if (lvl >= 1 && lvl <= 7) {
+        const lw = getWater(tx - 1, ty);
+        const rw = getWater(tx + 1, ty);
+        const leftLvl = lw === 9 || lw === 8 ? 7 : lw;
+        const rightLvl = rw === 9 || rw === 8 ? 7 : rw;
+        flowCells.push({
+          tx,
+          ty,
+          x: tx * TILE_SIZE,
+          y: ty * TILE_SIZE,
+          level: lvl,
+          dir: waterDir[idx(tx, ty)],
+          leftLvl,
+          rightLvl,
+          isCave: ty >= 52
+        });
+      }
+    }
+  }
+
+  // 3) Merged vertical waterfall columns (water === 8)
+  for (let tx = 0; tx < cols; tx++) {
+    let startTy = -1;
+    const flushFall = (endTy) => {
+      if (startTy < 0) return;
+      const topY = startTy * TILE_SIZE;
+      const bottomY = endTy * TILE_SIZE;
+      waterfalls.push({
+        tx,
+        x: tx * TILE_SIZE + TILE_SIZE * 0.5,
+        topY,
+        bottomY,
+        width: TILE_SIZE * 0.88,
+        phase: rand() * Math.PI * 2,
+        isCave: startTy >= 50
+      });
+      if (startTy >= 50) {
+        caveWaterGlows.push({
+          x: tx * TILE_SIZE + 4,
+          y: bottomY - 4,
+          r: 28
+        });
+      }
+      startTy = -1;
+    };
+
+    for (let ty = 0; ty <= rows; ty++) {
+      const isFall = ty < rows && getWater(tx, ty) === 8;
+      if (isFall) {
+        if (startTy < 0) startTy = ty;
+      } else {
+        flushFall(ty);
+      }
+    }
+  }
+
+  // 6. Populate Scenic Props (Trees, Bushes, Ferns, Stalactites, Skylight Beams, Crystals)
   const props = [];
   const skylightBeams = [];
   const collectibles = [];
-  const updrafts = [];
 
-  const nearAnyPad = (tx) =>
-    pads.some((p) => tx >= (p.shelfLeft ?? p.tileX - 3) - 1 && tx <= (p.shelfRight ?? p.tileX + p.tileW + 2) + 1);
+  const nearAnyPad = (tx, isCave) =>
+    pads.some(
+      (p) =>
+        (isCave === undefined || p.isCave === isCave) &&
+        tx >= (p.shelfLeft ?? p.tileX - 3) - 1 &&
+        tx <= (p.shelfRight ?? p.tileX + p.tileW + 2) + 1
+    );
+  const inAnyPond = (tx, ty) =>
+    getWater(tx, ty) > 0 || getWater(tx, ty - 1) > 0 || getWater(tx, ty + 1) > 0;
+
+  // Vary specimens: most are ordinary, a few are saplings, a few are giants.
+  const treeScale = () => {
+    const base = 0.74 + rand() * 0.54;
+    return rand() < 0.14 ? base + 0.34 : base;
+  };
 
   // Surface trees, bushes, AND coastal Synthwave Palm Trees along both beaches!
-  for (let x = shorelineDist; x < cols - shorelineDist; x += 3) {
+  // Dense scatter: sample every column so the surface reads as a lush overgrown moon.
+  for (let x = shorelineDist; x < cols - shorelineDist; x += 1) {
     let y = 10;
     while (y < SEA_LEVEL_TILE + 2 && get(x, y) === TILE.AIR) y++;
     if (y >= SEA_LEVEL_TILE) continue;
-    if (nearAnyPad(x)) continue;
+    if (nearAnyPad(x, false) || inAnyPond(x, y)) continue;
     const groundTile = get(x, y);
 
     if (groundTile === TILE.BEACH) {
       // Place swaying synthwave palm trees along both sandy coasts!
       const isLeftBeach = x < cols / 2;
-      if (rand() < 0.85) {
+      if (rand() < 0.22) {
         props.push({
           type: isLeftBeach ? 'palm_left' : 'palm_right',
           x: x * TILE_SIZE,
-          y: y * TILE_SIZE
+          y: y * TILE_SIZE,
+          scale: 0.66 + rand() * 0.84,
+          wide: 0.92 + rand() * 0.18,
+          flip: rand() < 0.5
         });
+        x += 1;
       }
       continue;
     }
 
     if (groundTile !== TILE.SURFACE_ROCK) continue;
     const r = rand();
-    if (r < 0.24) {
-      props.push({ type: 'tree_large', x: x * TILE_SIZE, y: y * TILE_SIZE });
-      x += 2;
-    } else if (r < 0.44) {
-      props.push({ type: 'tree_tall', x: x * TILE_SIZE, y: y * TILE_SIZE });
-      x += 1;
-    } else if (r < 0.68) {
-      props.push({ type: 'bush', x: x * TILE_SIZE, y: y * TILE_SIZE });
+    if (r < 0.30) {
+      const scale = treeScale();
+      props.push({
+        type: 'tree_large',
+        x: x * TILE_SIZE,
+        y: y * TILE_SIZE,
+        scale,
+        wide: 0.88 + rand() * 0.26,
+        flip: rand() < 0.5
+      });
+      x += Math.round(2 * scale);
+    } else if (r < 0.56) {
+      const scale = treeScale() * 0.94;
+      props.push({
+        type: 'tree_tall',
+        x: x * TILE_SIZE,
+        y: y * TILE_SIZE,
+        scale,
+        wide: 0.92 + rand() * 0.18,
+        flip: rand() < 0.5
+      });
+      x += Math.round(1 * scale);
+    } else if (r < 0.86) {
+      props.push({
+        type: 'bush',
+        x: x * TILE_SIZE,
+        y: y * TILE_SIZE,
+        flip: rand() < 0.5
+      });
     }
   }
 
@@ -542,12 +1163,28 @@ export function generateSector(sectorNum, seedInput) {
     for (let y = 58; y < rows - 5; y++) {
       if (get(x, y) === TILE.AIR) {
         // Cave floor prop
-        if (get(x, y + 1) === TILE.CAVE_FLOOR && !nearAnyPad(x)) {
+        if (get(x, y + 1) === TILE.CAVE_FLOOR && !nearAnyPad(x, true) && !inAnyPond(x, y + 1)) {
           const r = rand();
-          if (r < 0.16) {
+          if (r < 0.14) {
             props.push({ type: 'fern', x: x * TILE_SIZE, y: (y + 1) * TILE_SIZE });
-          } else if (r < 0.27) {
-            props.push({ type: 'crystal_cluster', x: x * TILE_SIZE, y: (y + 1) * TILE_SIZE });
+          } else if (r < 0.54) {
+            // Rich crystal outcrops: varied sizes plus occasional satellite shards beside the main cluster
+            props.push({
+              type: 'crystal_cluster',
+              x: x * TILE_SIZE,
+              y: (y + 1) * TILE_SIZE,
+              scale: 0.62 + rand() * 0.9,
+              flip: rand() < 0.5
+            });
+            if (rand() < 0.3 && get(x + 1, y) === TILE.AIR && get(x + 1, y + 1) === TILE.CAVE_FLOOR) {
+              props.push({
+                type: 'crystal_cluster',
+                x: (x + 1) * TILE_SIZE,
+                y: (y + 1) * TILE_SIZE,
+                scale: 0.42 + rand() * 0.32,
+                flip: rand() < 0.5
+              });
+            }
           }
         }
         // Cave ceiling stalactite (doubled density, 50/50 electric cyan & hot magenta — lethal on contact!)
@@ -586,14 +1223,28 @@ export function generateSector(sectorNum, seedInput) {
     }
   }
 
-  // Collectible Moon Crystals tucked in cave alcoves & high surface cliffs (generous count for ship unlocks & revives!)
+  // Collectible Moon Crystals: 5 scarce crystals per sector (3 in caves + 2 on surface; meteors can also drop more!)
+  // Crystals never spawn within 10 tiles of another crystal so pickups stay distinct and readable.
+  const CRYSTAL_MIN_GAP_TILES = 10;
+  const farFromCrystals = (tx, ty) =>
+    collectibles.every(
+      (c) => Math.hypot(c.x / TILE_SIZE - 0.5 - tx, c.y / TILE_SIZE - 0.5 - ty) >= CRYSTAL_MIN_GAP_TILES
+    );
+
   let crystalId = 0;
-  for (const ch of chambers) {
-    const count = 3 + (sectorNum > 1 ? 1 : 0);
-    for (let i = 0; i < count; i++) {
-      const cx = Math.round(ch.x + (rand() - 0.5) * ch.rx * 1.4);
-      const cy = Math.round(ch.y + (rand() - 0.5) * ch.ry * 1.0);
-      if (get(cx, cy) === TILE.AIR) {
+  const shuffledChambers = [...chambers].sort(() => rand() - 0.5);
+  let caveCrystals = 0;
+  for (const ch of shuffledChambers) {
+    if (caveCrystals >= 3) break;
+    for (let tries = 0; tries < 24; tries++) {
+      const cx = Math.round(ch.x + (rand() - 0.5) * ch.rx * 1.3);
+      const cy = Math.round(ch.y + (rand() - 0.5) * ch.ry * 0.9);
+      if (
+        get(cx, cy) === TILE.AIR &&
+        getWater(cx, cy) === 0 &&
+        getWater(cx, cy + 1) === 0 &&
+        farFromCrystals(cx, cy)
+      ) {
         collectibles.push({
           id: crystalId++,
           x: cx * TILE_SIZE + 4,
@@ -602,15 +1253,18 @@ export function generateSector(sectorNum, seedInput) {
           collected: false,
           bobPhase: rand() * Math.PI * 2
         });
+        caveCrystals++;
+        break;
       }
     }
   }
-  // Surface sky-crystals above ridges & beaches
-  for (let i = 0; i < 6; i++) {
-    const cx = Math.floor(18 + rand() * (cols - 36));
-    if (Math.abs(cx - baseX) < 14) continue;
+  // 2 surface crystals above scenic ridges & beaches
+  let surfaceCrystals = 0;
+  for (let tries = 0; tries < 40 && surfaceCrystals < 2; tries++) {
+    const cx = Math.floor(shorelineDist + 4 + rand() * (cols - (shorelineDist + 4) * 2));
+    if (Math.abs(cx - baseX) < 16) continue;
     const cy = Math.max(12, surfaceY[cx] - Math.floor(4 + rand() * 6));
-    if (get(cx, cy) === TILE.AIR) {
+    if (get(cx, cy) === TILE.AIR && farFromCrystals(cx, cy)) {
       collectibles.push({
         id: crystalId++,
         x: cx * TILE_SIZE + 4,
@@ -619,37 +1273,8 @@ export function generateSector(sectorNum, seedInput) {
         collected: false,
         bobPhase: rand() * Math.PI * 2
       });
+      surfaceCrystals++;
     }
-  }
-
-  // Bioluminescent Spore Updraft Vents in Caves (strictly clear of ALL landing pads & domes!)
-  const maxUpdrafts = Math.min(3, 1 + Math.floor(sectorNum / 2));
-  for (let i = 0; i < chambers.length && updrafts.length < maxUpdrafts; i++) {
-    // Prefer chambers without a landing pad first, then try open edges well clear of any pad/dome
-    const ch = chambers[(i + 1) % chambers.length];
-    const offsets = [0, -10, 10, -13, 13, -7, 7];
-    let placed = false;
-    for (const off of offsets) {
-      const ux = Math.round(ch.x + off);
-      if (ux < 32 || ux > cols - 32) continue;
-      // Ensure vent column (width ~4 tiles) never touches any pad or dome!
-      if (nearAnyPad(ux) || nearAnyPad(ux - 2) || nearAnyPad(ux + 2)) continue;
-      let fy = Math.round(ch.y);
-      while (fy < rows - 4 && get(ux, fy) === TILE.AIR) fy++;
-      if (fy >= rows - 4) continue;
-      // Check there's open headroom above the floor
-      if (get(ux, fy - 4) !== TILE.AIR || get(ux, fy - 7) !== TILE.AIR) continue;
-      updrafts.push({
-        x: ux * TILE_SIZE,
-        bottomY: fy * TILE_SIZE,
-        height: 96 + rand() * 36,
-        width: 26,
-        strength: 52 + sectorNum * 5
-      });
-      placed = true;
-      break;
-    }
-    if (placed) continue;
   }
 
   // Gentle surface breeze that intensifies slightly in later sectors
@@ -663,11 +1288,11 @@ export function generateSector(sectorNum, seedInput) {
     if (y >= rows) return TILE.CAVE_ROCK;
     if (x < 0) {
       if (y < leftOuterBed) return TILE.AIR;
-      return y < leftOuterBed + 7 ? TILE.BEACH : TILE.CAVE_ROCK;
+      return y < leftOuterBed + BEACH_DEPTH ? TILE.BEACH : TILE.CAVE_ROCK;
     }
     if (x >= cols) {
       if (y < rightOuterBed) return TILE.AIR;
-      return y < rightOuterBed + 7 ? TILE.BEACH : TILE.CAVE_ROCK;
+      return y < rightOuterBed + BEACH_DEPTH ? TILE.BEACH : TILE.CAVE_ROCK;
     }
     return tiles[idx(x, y)];
   };
@@ -680,16 +1305,23 @@ export function generateSector(sectorNum, seedInput) {
     widthPx: cols * TILE_SIZE,
     heightPx: rows * TILE_SIZE,
     seaLevelPx: SEA_LEVEL_TILE * TILE_SIZE,
+    shorelineDist,
+    beachEnd,
     tiles,
     surfaceY,
     pads,
+    waterGrid,
+    pondRuns,
+    flowCells,
+    waterfalls,
+    caveWaterGlows,
     props,
     skylightBeams,
     collectibles,
-    updrafts,
     shafts,
     chambers,
     surfaceWind,
-    getTile
+    getTile,
+    getWater
   };
 }

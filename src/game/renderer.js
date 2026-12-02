@@ -128,7 +128,10 @@ export class PixelRenderer {
         let nextCeil = false;
 
         if (tx < cols && raw !== TILE.AIR && raw !== TILE.PAD) {
-          const aboveAir = getTile(tx, ty - 1) === TILE.AIR;
+          // Submerged tiles must not get bright turf/moss caps - they'd read as dry steps
+          // poking through the pond instead of a pool floor.
+          const underWater = world.getWater && world.getWater(tx, ty - 1) > 0;
+          const aboveAir = getTile(tx, ty - 1) === TILE.AIR && !underWater;
           const belowAir = getTile(tx, ty + 1) === TILE.AIR;
           const leftAir = getTile(tx - 1, ty) === TILE.AIR;
           const rightAir = getTile(tx + 1, ty) === TILE.AIR;
@@ -442,13 +445,15 @@ export class PixelRenderer {
       this.drawSkylightBeams(ctx, world, camX, camY, viewW, viewH, time);
     }
 
-    this.drawUpdrafts(ctx, world, camX, camY, viewW, viewH, time);
-
-    // Infinite Shimmering Synthwave Ocean (always visible whenever sea level is in view!)
+    // Infinite Shimmering Synthwave Ocean & Algorithmic Ponds (deep water base pass)
     this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, false);
+    this.drawPonds(ctx, world, camX, camY, viewW, viewH, time, false);
 
     // Live Native-DPI Vector Terrain & Landing Pads (infinitely sharp at any zoom!)
     this.drawVectorTerrain(ctx, world, camX, camY, viewW, viewH);
+
+    // Cascading Synthwave Waterfalls pouring down cliffs & cave walls!
+    this.drawWaterfalls(ctx, world, camX, camY, viewW, viewH, time);
 
     this.drawProps(ctx, world, camX, camY, viewW, viewH, time);
     this.drawPads(ctx, world, camX, camY, viewW, viewH, time, activeMission);
@@ -463,8 +468,9 @@ export class PixelRenderer {
       this.drawLander(ctx, lander, time, activeMission);
     }
 
-    // Translucent ocean surface shimmer & surf foam strictly over open coastal water!
+    // Translucent ocean & pond surface shimmer + neon wave crests over submerged lander!
     this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, true);
+    this.drawPonds(ctx, world, camX, camY, viewW, viewH, time, true);
 
     this.drawPopups(ctx, state.popups);
 
@@ -765,9 +771,10 @@ export class PixelRenderer {
     const bottomY = Math.max(seaY + 260, camY + viewH + 80);
     const depth = bottomY - seaY;
 
-    // Exact shoreline tile matches worldGen.js (shorelineDist = 16)
-    const leftShoreX = 16 * TILE_SIZE;
-    const rightShoreX = world.widthPx - 16 * TILE_SIZE;
+    // Exact shoreline tile matches worldGen.js (world.shorelineDist)
+    const shoreDist = world.shorelineDist || 30;
+    const leftShoreX = shoreDist * TILE_SIZE;
+    const rightShoreX = world.widthPx - shoreDist * TILE_SIZE;
     // Exact outer seabed top matches surfaceY[0] / surfaceY[cols - 1]
     const leftOuterY = (world.surfaceY[0] || 63) * TILE_SIZE;
     const rightOuterY = (world.surfaceY[world.cols - 1] || 63) * TILE_SIZE;
@@ -803,10 +810,10 @@ export class PixelRenderer {
       drawDeepSpan(leftX, leftShoreX + 2);
       drawDeepSpan(rightShoreX - 2, rightX);
 
-      // 2. Seamless sandy seabed + dark bedrock extension beyond x < 0 and x > world.widthPx
+      // 2. Seamless sandy seabed (2 tiles thick matching BEACH_DEPTH) + dark bedrock beyond x < 0 and x > world.widthPx
       const drawOuterSeabed = (x0, x1, bedTopY) => {
         if (x1 <= x0) return;
-        const sandH = 7 * TILE_SIZE;
+        const sandH = 2 * TILE_SIZE;
         const sandGrad = ctx.createLinearGradient(0, 38 * TILE_SIZE, 0, 56 * TILE_SIZE);
         sandGrad.addColorStop(0, '#f5ba84');
         sandGrad.addColorStop(0.5, '#cc7678');
@@ -853,7 +860,7 @@ export class PixelRenderer {
             ctx.moveTo(sx, seaY - 2);
             ctx.lineTo(ex, seaY - 2);
             // Trace exact stepped surfaceY contour from shoreline outward to x=0
-            for (let tx = 15; tx >= 0; tx--) {
+            for (let tx = shoreDist - 1; tx >= 0; tx--) {
               const stepY = Math.max(seaY, world.surfaceY[tx] * TILE_SIZE);
               ctx.lineTo((tx + 1) * TILE_SIZE, stepY);
               ctx.lineTo(tx * TILE_SIZE, stepY);
@@ -870,7 +877,7 @@ export class PixelRenderer {
             ctx.lineTo(ex, seaY - 2);
             ctx.lineTo(ex, rightOuterY);
             // Trace exact stepped surfaceY contour from outer edge back to shoreline
-            for (let tx = world.cols - 1; tx >= world.cols - 16; tx--) {
+            for (let tx = world.cols - 1; tx >= world.cols - shoreDist; tx--) {
               const stepY = Math.max(seaY, world.surfaceY[tx] * TILE_SIZE);
               ctx.lineTo((tx + 1) * TILE_SIZE, stepY);
               ctx.lineTo(tx * TILE_SIZE, stepY);
@@ -920,6 +927,171 @@ export class PixelRenderer {
     ctx.restore();
   }
 
+  // Render Algorithmic Contained Ponds (identical Synthwave ocean water!) + Minecraft-style Tapered Horizontal Flows!
+  drawPonds(ctx, world, camX, camY, viewW, viewH, time, isSurfaceGlaze) {
+    const S = TILE_SIZE;
+    const minX = camX - 24;
+    const maxX = camX + viewW + 24;
+    const minY = camY - 24;
+    const maxY = camY + viewH + 24;
+
+    // 1. Contained Still Ponds (`world.pondRuns`) — exact same Synthwave ocean water shader!
+    if (world.pondRuns && world.pondRuns.length > 0) {
+      for (let i = 0; i < world.pondRuns.length; i++) {
+        const r = world.pondRuns[i];
+        if (r.x1 < minX || r.x0 > maxX || r.y + S < minY || r.y > maxY) continue;
+        const topOffset = r.isTop ? 1.5 : 0;
+        const py = r.y + topOffset;
+        const h = S - topOffset + 0.35;
+        const w = r.x1 - r.x0;
+
+        if (!isSurfaceGlaze) {
+          ctx.fillStyle = r.isTop ? '#241459' : '#121d4d';
+          ctx.fillRect(r.x0 - 0.15, py, w + 0.3, h);
+
+          // Subtle glowing ocean depth line
+          ctx.fillStyle = 'rgba(0, 245, 255, 0.13)';
+          ctx.fillRect(r.x0, py + h * 0.55, w, 0.7);
+        } else {
+          // Translucent ocean shimmer glaze over submerged lander/cargo
+          ctx.fillStyle = r.isTop ? 'rgba(0, 245, 255, 0.22)' : 'rgba(18, 22, 68, 0.34)';
+          ctx.fillRect(r.x0 - 0.15, py, w + 0.3, h);
+
+          // Animated cyan & hot-pink ocean wave reflection ribbons
+          const waveShift = Math.sin(time * 2.2 + r.ty * 1.4) * 5;
+          ctx.fillStyle = (r.ty & 1) === 0 ? 'rgba(0, 245, 255, 0.45)' : 'rgba(255, 82, 175, 0.38)';
+          for (let wx = Math.floor(r.x0 / 18) * 18; wx < r.x1; wx += 18) {
+            const sx = Math.max(r.x0, wx + waveShift);
+            const ex = Math.min(r.x1, sx + 8);
+            if (ex > sx) ctx.fillRect(sx, py + 3.2, ex - sx, 1.1);
+          }
+
+          // Crisp animated neon-cyan surface wave crest on pond top rows!
+          if (r.isTop) {
+            ctx.strokeStyle = 'rgba(125, 255, 230, 0.90)';
+            ctx.lineWidth = 1.25;
+            ctx.beginPath();
+            for (let wx = r.x0; wx <= r.x1; wx += 4) {
+              const wy = py + Math.sin(wx * 0.2 + time * 3.4) * 0.6;
+              if (wx === r.x0) ctx.moveTo(wx, wy);
+              else ctx.lineTo(wx, wy);
+            }
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
+    // 2. Minecraft-Style Tapered Horizontal Flows (`world.flowCells`, levels 7 -> 1)
+    if (isSurfaceGlaze && world.flowCells && world.flowCells.length > 0) {
+      const lvlToH = (lvl) => (lvl <= 0 ? 0.6 : (lvl / 7) * 0.78 * S);
+      for (let i = 0; i < world.flowCells.length; i++) {
+        const fc = world.flowCells[i];
+        if (fc.x + S < minX || fc.x > maxX || fc.y + S < minY || fc.y > maxY) continue;
+
+        const hMid = lvlToH(fc.level);
+        const hLeft = fc.leftLvl > 0 ? (hMid + lvlToH(fc.leftLvl)) * 0.5 : (fc.dir < 0 ? 0.6 : hMid * 0.75);
+        const hRight = fc.rightLvl > 0 ? (hMid + lvlToH(fc.rightLvl)) * 0.5 : (fc.dir > 0 ? 0.6 : hMid * 0.75);
+        const botY = fc.y + S + 0.2;
+        const topLY = botY - hLeft;
+        const topRY = botY - hRight;
+
+        // Sloped translucent Synthwave water trapezoid
+        ctx.fillStyle = 'rgba(20, 42, 108, 0.76)';
+        ctx.beginPath();
+        ctx.moveTo(fc.x - 0.15, botY);
+        ctx.lineTo(fc.x - 0.15, topLY);
+        ctx.lineTo(fc.x + S + 0.15, topRY);
+        ctx.lineTo(fc.x + S + 0.15, botY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle cyan/pink animated flow tint
+        ctx.fillStyle = 'rgba(0, 235, 255, 0.26)';
+        ctx.fill();
+
+        // Animated directional shimmer dash scrolling in the flow direction!
+        const flowPhase = (((time * 26 * (fc.dir || 1) + fc.tx * 5) % S) + S) % S;
+        const dashX = fc.x + flowPhase * 0.65;
+        const dashY = (topLY + topRY) * 0.5 + Math.min(hLeft, hRight) * 0.35;
+        ctx.fillStyle = 'rgba(255, 110, 200, 0.45)';
+        ctx.fillRect(dashX, dashY, 2.8, 0.9);
+
+        // Crisp glowing neon-cyan tapered top surface line
+        ctx.strokeStyle = 'rgba(135, 255, 240, 0.88)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(fc.x, topLY);
+        ctx.lineTo(fc.x + S, topRY);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Animated Synthwave Waterfalls pouring down cliffs & cave walls with foam spray at the base!
+  drawWaterfalls(ctx, world, camX, camY, viewW, viewH, time) {
+    if (!world.waterfalls || world.waterfalls.length === 0) return;
+
+    for (const wf of world.waterfalls) {
+      if (wf.x < camX - 30 || wf.x > camX + viewW + 30) continue;
+      if (wf.bottomY < camY - 30 || wf.topY > camY + viewH + 30) continue;
+
+      const h = Math.max(8, wf.bottomY - wf.topY);
+      const halfW = wf.width * 0.5;
+      const x0 = wf.x - halfW;
+
+      ctx.save();
+      // Main translucent neon cyan-to-magenta water column
+      const colGrad = ctx.createLinearGradient(x0, wf.topY, x0 + wf.width, wf.bottomY);
+      colGrad.addColorStop(0, 'rgba(125, 255, 235, 0.58)');
+      colGrad.addColorStop(0.35, 'rgba(0, 230, 255, 0.44)');
+      colGrad.addColorStop(0.75, 'rgba(115, 70, 235, 0.36)');
+      colGrad.addColorStop(1, 'rgba(255, 82, 185, 0.42)');
+      ctx.fillStyle = colGrad;
+      ctx.fillRect(x0, wf.topY, wf.width, h);
+
+      // Crisp bright outer edge streams
+      ctx.fillStyle = 'rgba(165, 255, 248, 0.65)';
+      ctx.fillRect(x0, wf.topY, 1.1, h);
+      ctx.fillStyle = 'rgba(255, 110, 210, 0.45)';
+      ctx.fillRect(x0 + wf.width - 1.1, wf.topY, 1.1, h);
+
+      // Animated fast-falling foam & light streaks scrolling continuously downward!
+      const streakStep = 14;
+      const scroll = (time * 54 + wf.phase * 12) % streakStep;
+      ctx.fillStyle = 'rgba(225, 255, 255, 0.72)';
+      for (let sy = wf.topY + scroll - streakStep; sy < wf.bottomY - 2; sy += streakStep) {
+        const yStart = Math.max(wf.topY, sy);
+        const yEnd = Math.min(wf.bottomY, sy + 6.5);
+        if (yEnd > yStart) {
+          ctx.fillRect(wf.x - halfW * 0.55, yStart, 1.2, yEnd - yStart);
+        }
+        const yStart2 = Math.max(wf.topY, sy + 7);
+        const yEnd2 = Math.min(wf.bottomY, sy + 12.5);
+        if (yEnd2 > yStart2) {
+          ctx.fillRect(wf.x + halfW * 0.2, yStart2, 1.0, yEnd2 - yStart2);
+        }
+      }
+
+      // Glowing splash foam & rising mist puffs at the base of the waterfall!
+      const pulse = 0.85 + Math.sin(time * 9 + wf.phase) * 0.15;
+      ctx.fillStyle = 'rgba(0, 245, 255, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(wf.x, wf.bottomY, halfW * 2.1 * pulse, 4.2 * pulse, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(225, 255, 252, 0.85)';
+      for (let i = -1; i <= 1; i++) {
+        const bx = wf.x + i * (halfW * 0.85) + Math.sin(time * 7 + i * 2.3 + wf.phase) * 1.4;
+        const by = wf.bottomY - 1.2 - Math.abs(Math.sin(time * 8 + i * 1.9 + wf.phase)) * 2.4;
+        ctx.beginPath();
+        ctx.arc(bx, by, 1.8 - Math.abs(i) * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
   drawSkylightBeams(ctx, world, camX, camY, viewW, viewH, time) {
     ctx.save();
     for (const beam of world.skylightBeams) {
@@ -941,34 +1113,6 @@ export class PixelRenderer {
       ctx.lineTo(beam.x - beam.widthBottom * 0.5 + beam.tilt, beam.bottomY);
       ctx.closePath();
       ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  drawUpdrafts(ctx, world, camX, camY, viewW, viewH, time) {
-    ctx.save();
-    for (const up of world.updrafts) {
-      if (up.x < camX - 50 || up.x > camX + viewW + 50) continue;
-      if (up.bottomY < camY - 50 || up.bottomY - up.height > camY + viewH + 50) continue;
-
-      const g = ctx.createLinearGradient(up.x, up.bottomY, up.x, up.bottomY - up.height);
-      g.addColorStop(0, 'rgba(0, 255, 170, 0.28)');
-      g.addColorStop(0.65, 'rgba(0, 245, 255, 0.12)');
-      g.addColorStop(1, 'rgba(255, 46, 151, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.roundRect(up.x - up.width * 0.5, up.bottomY - up.height, up.width, up.height, 8);
-      ctx.fill();
-
-      for (let i = 0; i < 6; i++) {
-        const phase = (time * 40 + i * 22) % up.height;
-        const mx = up.x + Math.sin(time * 2.8 + i * 1.7) * (up.width * 0.34);
-        const my = up.bottomY - phase;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(0, 255, 180, 0.85)' : 'rgba(255, 70, 185, 0.82)';
-        ctx.beginPath();
-        ctx.arc(mx, my, 1.35, 0, Math.PI * 2);
-        ctx.fill();
-      }
     }
     ctx.restore();
   }
@@ -1318,6 +1462,19 @@ export class PixelRenderer {
       lctx.fill();
     }
 
+    // Soft bioluminescent shimmer over cave ponds & waterfalls so underground lagoons glow invitingly
+    if (world.caveWaterGlows) {
+      for (const gw of world.caveWaterGlows) {
+        const gp = lctx.createRadialGradient(gw.x, gw.y, 5, gw.x, gw.y, gw.r);
+        gp.addColorStop(0, 'rgba(255,255,255,0.62)');
+        gp.addColorStop(1, 'rgba(255,255,255,0)');
+        lctx.fillStyle = gp;
+        lctx.beginPath();
+        lctx.arc(gw.x, gw.y, gw.r, 0, Math.PI * 2);
+        lctx.fill();
+      }
+    }
+
     lctx.restore();
     lctx.globalCompositeOperation = 'source-over';
     ctx.drawImage(this.lightCanvas, 0, 0, cssW, cssH);
@@ -1414,8 +1571,9 @@ export class PixelRenderer {
     const safeAngle = Math.abs(lander.angle) <= lander.safeLandingAngle;
     const isSafe = speed <= lander.safeLandingSpeed && safeAngle;
     const spdCol = isSafe ? '#00ffaa' : speed <= lander.safeLandingSpeed * 1.45 ? '#ffcf54' : '#ff3864';
-    const statusTxt = lander.landedPad ? 'DOCKED' : isSafe ? 'LAND OK' : 'FAST!';
-    this.drawHudText(ctx, statusTxt, cx, podTop + 36, lander.landedPad ? '#00f5ff' : spdCol, 'center', 10);
+    const statusTxt = lander.landedPad ? 'DOCKED' : lander.landedGround ? 'LANDED' : isSafe ? 'LAND OK' : 'FAST!';
+    const statusCol = lander.landedPad ? '#00f5ff' : lander.landedGround ? '#00ffaa' : spdCol;
+    this.drawHudText(ctx, statusTxt, cx, podTop + 36, statusCol, 'center', 10);
 
     // Free-cam / Zoom readout pill (neatly at bottom-center when scouting or zoomed)
     if (camera.freeLook || Math.abs(zoom - 1.0) > 0.04) {
