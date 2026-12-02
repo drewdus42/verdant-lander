@@ -54,6 +54,15 @@ export class GameEngine {
     this.baseTab = 'missions';
     this.pauseTab = 'audio';
 
+    // Debug-console cheats (session only - deliberately never persisted to the save)
+    this.debugInfiniteFuel = false;
+    this.debugInfiniteHealth = false;
+    this.godModeNotifyAt = -10;
+
+    // Landing-beam crystal harvesting (active laser visuals + cooldown between shots)
+    this.harvestBeams = [];
+    this.harvestCd = 0;
+
     this.camera = { x: 800, y: 260, zoom: 1.0, targetZoom: 1.0, freeLook: false };
     this.lander = this.makeFreshLander(800, 260);
     // Dynamic hanging cargo crate on a short tether rope
@@ -88,6 +97,7 @@ export class GameEngine {
       landedGround: false,
       inWater: false,
       hurtTimer: 0,
+      healLock: 0,
       crashed: false
     };
   }
@@ -129,6 +139,7 @@ export class GameEngine {
       worldSeed: this.world.seed,
       runStats: rs,
       collectedCrystalIds: this.world.collectibles.filter((c) => c.collected).map((c) => c.id),
+      harvestedOutcrops: this.world.props.filter((p) => p.harvested).map((p) => ({ x: p.x, y: p.y })),
       meteorCrystals: this.world.collectibles
         .filter((c) => c.fromMeteor && !c.collected)
         .map((c) => ({ id: c.id, x: c.x, y: c.y, bobPhase: c.bobPhase })),
@@ -186,6 +197,15 @@ export class GameEngine {
     const collectedSet = new Set(snap.collectedCrystalIds || []);
     for (const c of this.world.collectibles) {
       if (collectedSet.has(c.id)) c.collected = true;
+    }
+    if (Array.isArray(snap.harvestedOutcrops)) {
+      for (const h of snap.harvestedOutcrops) {
+        for (const p of this.world.props) {
+          if (!p.harvested && p.type === 'crystal_cluster' && Math.abs(p.x - h.x) < 1 && Math.abs(p.y - h.y) < 1) {
+            p.harvested = true;
+          }
+        }
+      }
     }
     if (Array.isArray(snap.meteorCrystals)) {
       for (const mc of snap.meteorCrystals) {
@@ -588,6 +608,27 @@ export class GameEngine {
     this.cb.onHudUpdate(this);
   }
 
+  toggleDebugInfiniteFuel() {
+    this.debugInfiniteFuel = !this.debugInfiniteFuel;
+    const l = this.lander;
+    if (this.debugInfiniteFuel && l) l.fuel = l.maxFuel;
+    this.audio.playClick();
+    this.cb.onHudUpdate(this);
+    return this.debugInfiniteFuel;
+  }
+
+  toggleDebugInfiniteHealth() {
+    this.debugInfiniteHealth = !this.debugInfiniteHealth;
+    const l = this.lander;
+    if (this.debugInfiniteHealth && l) {
+      l.hull = l.maxHull;
+      l.crashed = false;
+    }
+    this.audio.playClick();
+    this.cb.onHudUpdate(this);
+    return this.debugInfiniteHealth;
+  }
+
   debugRefillAll() {
     this.lander.fuel = this.lander.maxFuel;
     this.lander.hull = this.lander.maxHull;
@@ -835,6 +876,7 @@ export class GameEngine {
     this.updateMeteorStorm(dt);
     this.updatePropInteractions(dt);
     this.updateCollectibles(dt);
+    this.updateCrystalHarvest(dt);
     this.updateParticles(dt);
     this.updatePopups(dt);
     this.updateCamera(dt);
@@ -898,6 +940,7 @@ export class GameEngine {
     }
 
     if (l.hurtTimer > 0) l.hurtTimer = Math.max(0, l.hurtTimer - dt);
+    if (l.healLock > 0) l.healLock = Math.max(0, l.healLock - dt);
 
     const ch = this.runStats.chassis.stats;
     const left = this.inputs.left && l.fuel > 0;
@@ -926,7 +969,7 @@ export class GameEngine {
       if (l.fuel < l.maxFuel) {
         l.fuel = Math.min(l.maxFuel, l.fuel + 85 * dt);
       }
-      if (l.landedPad.isBase && l.hull < l.maxHull) {
+      if (l.landedPad.isBase && !(l.healLock > 0) && l.hull < l.maxHull) {
         l.hull = Math.min(l.maxHull, l.hull + 65 * dt);
       }
 
@@ -1025,7 +1068,11 @@ export class GameEngine {
 
       let burnFactor = both ? 1.0 : 0.62;
       if (!both && this.runStats.perks.ecoSingle) burnFactor *= 0.78;
-      l.fuel = Math.max(0, l.fuel - ch.fuelBurn * this.runStats.burnMult * burnFactor * dt);
+      if (this.debugInfiniteFuel) {
+        l.fuel = l.maxFuel;
+      } else {
+        l.fuel = Math.max(0, l.fuel - ch.fuelBurn * this.runStats.burnMult * burnFactor * dt);
+      }
 
       this.spawnThrusterParticles(l, thrustMag);
     }
@@ -1159,7 +1206,7 @@ export class GameEngine {
         if (impactSpeed <= l.safeLandingSpeed && angleOk) {
           this.onSafePadLanding(pad, impactSpeed);
           return true;
-        } else if (verticalImpact > l.safeLandingSpeed * 1.45) {
+        } else if (verticalImpact > l.safeLandingSpeed * 1.45 && !this.debugInfiniteHealth) {
           // Red FAST! warning speed straight down onto the pad -> INSTA-KILL!
           l.hull = 0;
           this.spawnSparkBurst(l.x, l.y, '#ff3864', 24);
@@ -1231,8 +1278,8 @@ export class GameEngine {
       const dot = l.vx * ux + l.vy * uy;
       const normalImpact = Math.max(0, -dot);
 
-      // RED FAST! warning speed on terrain collision -> INSTA-KILL!
-      if (impactSpeed > l.safeLandingSpeed * 1.45) {
+      // RED FAST! warning speed on terrain collision -> INSTA-KILL (God mode bounces instead of dying)
+      if (impactSpeed > l.safeLandingSpeed * 1.45 && !this.debugInfiniteHealth) {
         l.hull = 0;
         this.spawnSparkBurst(l.x, l.y, '#ff3864', 26);
         this.spawnSparkBurst(l.x, l.y, '#ffcf54', 18);
@@ -1330,7 +1377,7 @@ export class GameEngine {
       this.syncMusicState();
 
       // Calculate Payout + Soft Landing Bonus + Distance-Scaled Speed Bonus + Fragile Intact Bonus
-      const softBonus = impactSpeed < l.safeLandingSpeed * 0.55 ? 20 : 0;
+      const softBonus = impactSpeed < l.safeLandingSpeed * 0.55 ? 4 : 0;
       const fragileMult = m.fragile ? (0.4 + 0.6 * (m.integrity / 100)) : 1.0;
 
       // Speed Bonus: rewards faster delivery from start-pad liftoff, scaling higher with pad-to-pad distance!
@@ -1342,7 +1389,7 @@ export class GameEngine {
       const speedRatio = m.departedStartPad
         ? Math.max(0, Math.min(1, (parTime - flightTime) / (parTime * 0.75)))
         : 0;
-      const maxSpeedBonus = Math.round(12 + effectiveDistM * 0.55);
+      const maxSpeedBonus = Math.round(2 + effectiveDistM * 0.08);
       const speedBonus = Math.round(maxSpeedBonus * speedRatio);
 
       const payout = Math.round((m.reward * fragileMult + softBonus + speedBonus) * this.runStats.payoutMult);
@@ -1385,14 +1432,146 @@ export class GameEngine {
     this.cb.onHudUpdate(this);
   }
 
+  // True when nothing solid sits between a blast centre and a target (rock/caves shelter you)
+  hasBlastLineOfSight(x0, y0, x1, y1) {
+    const steps = 9;
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      // Point-blank range is never "sheltered": the impact point sits inside the tile it hit
+      if (len * t < 14) continue;
+      const tx = Math.floor((x0 + (x1 - x0) * t) / TILE_SIZE);
+      const ty = Math.floor((y0 + (y1 - y0) * t) / TILE_SIZE);
+      const tile = this.world.getTile(tx, ty);
+      if (tile !== TILE.AIR && tile !== TILE.PAD) return false;
+    }
+    return true;
+  }
+
+  // Radial shockwave from a meteor hitting terrain: nearby landers take falloff damage + knockback
+  meteorBlast(bx, by) {
+    const BLAST_RADIUS = 54;
+    this.spawnSparkBurst(bx, by, '#ffcf54', 16);
+    this.spawnSparkBurst(bx, by, '#ff6b57', 12);
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2 + Math.random() * 0.3;
+      const spd = 52 + Math.random() * 46;
+      this.particles.push({
+        x: bx,
+        y: by,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd * 0.7 - 12,
+        life: 0.34 + Math.random() * 0.2,
+        maxLife: 0.54,
+        size: 2.1,
+        gravity: 60,
+        color: i % 2 ? '#ff59a3' : '#ffcf54'
+      });
+    }
+
+    const l = this.lander;
+    if (l.crashed) return;
+    const dist = Math.hypot(l.x - bx, l.y - by);
+    if (dist > BLAST_RADIUS) return;
+    if (!this.hasBlastLineOfSight(bx, by, l.x, l.y)) return;
+    const falloff = 1 - dist / BLAST_RADIUS;
+    this.applyBlastDamage(9 + 27 * falloff, bx, by);
+  }
+
+  // Grow a crystal outcrop where a meteor slammed into terrain
+  spawnMeteorOutcrop(tx, ty) {
+    const aboveIsAir = (x, y) => this.world.getTile(x, y - 1) === TILE.AIR && this.world.getTile(x, y) !== TILE.AIR;
+    let px = -1;
+    let py = -1;
+    if (aboveIsAir(tx, ty)) {
+      px = tx;
+      py = ty;
+    } else {
+      for (let d = 1; d <= 5 && px < 0; d++) {
+        const candidates = [
+          [tx - d, ty],
+          [tx + d, ty],
+          [tx, ty - d]
+        ];
+        for (const [cx, cy] of candidates) {
+          if (cx < 1 || cx >= this.world.cols - 1 || cy < 1 || cy >= this.world.rows - 1) continue;
+          if (aboveIsAir(cx, cy)) {
+            px = cx;
+            py = cy;
+            break;
+          }
+        }
+      }
+    }
+    if (px < 0) return null;
+
+    // Keep the same standoff as generated outcrops so strikes never seed a cluster
+    const gap = this.world.outcropMinGap || 8;
+    const tooClose = this.world.props.some(
+      (p) =>
+        p.type === 'crystal_cluster' &&
+        !p.harvested &&
+        Math.hypot(p.x / TILE_SIZE - px, p.y / TILE_SIZE - py) < gap
+    );
+    if (tooClose) return null;
+
+    const prop = {
+      type: 'crystal_cluster',
+      x: px * TILE_SIZE,
+      y: py * TILE_SIZE,
+      scale: 0.7 + Math.random() * 0.6,
+      flip: Math.random() < 0.5,
+      fromMeteor: true
+    };
+    this.world.props.push(prop);
+    this.spawnSparkBurst(prop.x + 4, prop.y - 6, '#00f5ff', 14);
+    this.addPopup(prop.x + 4, prop.y - 14, 'OUTCROP SEEDED', '#00f5ff');
+    return prop;
+  }
+
+  applyBlastDamage(amount, srcX, srcY) {
+    const l = this.lander;
+    if (this.debugInfiniteHealth) {
+      l.hull = l.maxHull;
+      return;
+    }
+    if (l.hurtTimer > 0) return;
+
+    const dmg = Math.max(4, Math.round(amount * this.runStats.damageMult));
+    l.hull = Math.max(0, l.hull - dmg);
+    l.hurtTimer = 0.5;
+    l.healLock = Math.max(l.healLock || 0, 2.4);
+
+    // Shove the lander away from the impact
+    const dx = l.x - srcX;
+    const dy = l.y - srcY;
+    const d = Math.hypot(dx, dy) || 1;
+    const kick = 14 + 34 * Math.max(0, 1 - d / 70);
+    l.vx += (dx / d) * kick;
+    l.vy += (dy / d) * kick - 10;
+
+    this.shake = Math.min(8, this.shake + 2.8);
+    this.spawnSparkBurst(l.x, l.y, '#ff6b57', 10);
+    this.addPopup(l.x, l.y - 14, `-${dmg} HULL`, '#ff5d4d');
+    this.audio.playHit();
+
+    if (l.hull <= 0) this.triggerGameOver('CAUGHT IN METEOR BLAST');
+    this.cb.onHudUpdate(this);
+  }
+
   applyImpactDamage(speed, extraDmg) {
     const l = this.lander;
+    if (this.debugInfiniteHealth) {
+      l.hull = l.maxHull;
+      return;
+    }
     if (l.hurtTimer > 0) return;
 
     const raw = Math.max(8, (speed - 18) * 0.68 + extraDmg);
     const dmg = Math.round(raw * this.runStats.damageMult);
     l.hull = Math.max(0, l.hull - dmg);
     l.hurtTimer = 0.55;
+    l.healLock = Math.max(l.healLock || 0, 1.6);
     this.shake = Math.min(7, 2.5 + dmg * 0.14);
 
     // Damage fragile cargo if carrying one!
@@ -1414,6 +1593,22 @@ export class GameEngine {
 
   triggerGameOver(reason) {
     const l = this.lander;
+    if (this.debugInfiniteHealth) {
+      // God mode: absorb the lethal hit, refill the lander and keep flying.
+      // Feedback is throttled so a lander pinned inside a hazard can't spam popups/particles.
+      l.hull = l.maxHull;
+      l.fuel = l.maxFuel;
+      l.hurtTimer = Math.max(l.hurtTimer, 0.35);
+      l.crashed = false;
+      if (this.time - this.godModeNotifyAt > 1.2) {
+        this.godModeNotifyAt = this.time;
+        this.shake = Math.min(6, this.shake + 1.5);
+        this.spawnSparkBurst(l.x, l.y, '#00f5ff', 10);
+        this.addPopup(l.x, l.y - 20, 'GOD MODE', '#00f5ff');
+      }
+      this.cb.onHudUpdate(this);
+      return;
+    }
     if (l.crashed) return;
     l.crashed = true;
     this.cargoBody.active = false;
@@ -1592,7 +1787,7 @@ export class GameEngine {
       }
 
       // Check hit against airborne/outpost lander (Base pad has protective dome shield; otherwise INSTA-KILL!)
-      if (!l.crashed && !l.landedPad?.isBase) {
+      if (!l.crashed) {
         const dist = Math.hypot(m.x - l.x, m.y - l.y);
         if (dist < m.r + l.radius + 1) {
           l.hull = 0;
@@ -1613,32 +1808,11 @@ export class GameEngine {
         if (this.world.getTile(tx, ty) !== TILE.AIR) {
           this.spawnSparkBurst(m.x, m.y, '#ff59a3', 10);
           this.spawnSparkBurst(m.x, m.y, '#ffcf54', 7);
+          this.meteorBlast(m.x, m.y);
 
-          // 1 in 10 chance for a crashing meteor to leave behind a gleaming Crystal!
+          // Meteor strikes seed a fresh crystal outcrop on the surface - land nearby and laser it
           if (Math.random() < 0.1) {
-            const spd = Math.hypot(m.vx, m.vy) || 1;
-            let cx = m.x;
-            let cy = m.y - 8;
-            for (let step = 1; step <= 4; step++) {
-              const candX = m.x - (m.vx / spd) * (step * 5);
-              const candY = m.y - (m.vy / spd) * (step * 5) - 2;
-              if (this.world.getTile(Math.floor(candX / TILE_SIZE), Math.floor(candY / TILE_SIZE)) === TILE.AIR) {
-                cx = candX;
-                cy = candY;
-                break;
-              }
-            }
-            this.world.collectibles.push({
-              id: `meteor_${Date.now()}_${Math.floor(Math.random() * 100000)}`,
-              x: cx,
-              y: cy,
-              amount: 1,
-              collected: false,
-              bobPhase: Math.random() * Math.PI * 2,
-              fromMeteor: true
-            });
-            this.spawnSparkBurst(cx, cy, '#00f5ff', 14);
-            this.addPopup(cx, cy - 10, 'METEOR CRYSTAL ◆', '#00f5ff');
+            this.spawnMeteorOutcrop(tx, ty);
           }
 
           const dCam = Math.hypot(m.x - this.camera.x, m.y - this.camera.y);
@@ -1676,6 +1850,7 @@ export class GameEngine {
 
       // Stalactite collision -> INSTA-KILL regardless of speed!
       if (p.type === 'stalactite_sm' || p.type === 'stalactite_lg') {
+        if (this.debugInfiniteHealth) continue;
         const h = p.type === 'stalactite_lg' ? 18 : 11;
         const w = p.type === 'stalactite_lg' ? 5.8 : 3.8;
         const sx = p.x + 4;
@@ -1804,6 +1979,62 @@ export class GameEngine {
         this.cb.onHudUpdate(this);
       }
     }
+  }
+
+  // Landed landers mine nearby crystal outcrops with a short cutting laser
+  updateCrystalHarvest(dt) {
+    const l = this.lander;
+    for (let i = this.harvestBeams.length - 1; i >= 0; i--) {
+      const beam = this.harvestBeams[i];
+      beam.t += dt;
+      if (beam.t < beam.life) continue;
+      this.harvestBeams.splice(i, 1);
+      const target = beam.target;
+      if (!target || target.harvested) continue;
+      target.harvested = true;
+      this.runStats.crystals += 1;
+      this.runStats.crystalsCollected += 1;
+      this.audio.playCrystal();
+      this.addPopup(target.x + 4, target.y - 12, '+1 ◆', '#00f5ff');
+      this.spawnSparkBurst(target.x + 4, target.y - 6, '#ff59a3', 16);
+      this.spawnSparkBurst(target.x + 4, target.y - 6, '#00f5ff', 10);
+      this.saveRunAutoSave();
+      this.cb.onHudUpdate(this);
+    }
+
+    if (this.harvestCd > 0) {
+      this.harvestCd = Math.max(0, this.harvestCd - dt);
+      return;
+    }
+    if (l.crashed || !this.world) return;
+    if (!l.landedPad && !l.landedGround) return;
+    if (Math.hypot(l.vx, l.vy) > 6) return;
+
+    const HARVEST_RANGE = 46;
+    let target = null;
+    let bestDist = HARVEST_RANGE;
+    for (const p of this.world.props) {
+      if (p.type !== 'crystal_cluster' || p.harvested) continue;
+      if (this.harvestBeams.some((b) => b.target === p)) continue;
+      const d = Math.hypot(p.x + 4 - l.x, p.y - 6 - l.y);
+      if (d < bestDist) {
+        bestDist = d;
+        target = p;
+      }
+    }
+    if (!target) return;
+
+    this.harvestBeams.push({
+      x0: l.x,
+      y0: l.y - 5,
+      x1: target.x + 4,
+      y1: target.y - 7,
+      t: 0,
+      life: 0.5,
+      target
+    });
+    this.harvestCd = 0.28;
+    this.audio.playLaser();
   }
 
   updateCamera(dt) {

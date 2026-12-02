@@ -700,6 +700,16 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
         <button class="px-btn px-btn-secondary" id="dbg-refill">REFILL 100%</button>
       </div>
 
+      <div class="section-head"><span>CHEAT TOGGLES</span><span>GOD MODE</span></div>
+      <div class="btn-row">
+        <button class="px-btn ${engine.debugInfiniteFuel ? '' : 'px-btn-secondary'}" id="dbg-inf-fuel">
+          &#9670; INFINITE FUEL: ${engine.debugInfiniteFuel ? 'ON' : 'OFF'}
+        </button>
+        <button class="px-btn ${engine.debugInfiniteHealth ? '' : 'px-btn-secondary'}" id="dbg-inf-health">
+          &#9670; INFINITE HEALTH: ${engine.debugInfiniteHealth ? 'ON' : 'OFF'}
+        </button>
+      </div>
+
       <div class="section-head"><span>SWAP LANDER CHASSIS (LIVE)</span><span>${rs.chassis.name}</span></div>
       <div class="btn-row" id="dbg-chassis-row"></div>
 
@@ -746,6 +756,18 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
   panel.querySelector('#dbg-currency').addEventListener('click', () => {
     engine.debugAddCurrency();
     toastFn?.('ADDED +500 CR & +20 ◆ CRYSTALS', false);
+    refresh();
+  });
+
+  panel.querySelector('#dbg-inf-fuel').addEventListener('click', () => {
+    const on = engine.toggleDebugInfiniteFuel();
+    toastFn?.(on ? 'DEBUG: INFINITE FUEL ON' : 'DEBUG: INFINITE FUEL OFF', false);
+    refresh();
+  });
+
+  panel.querySelector('#dbg-inf-health').addEventListener('click', () => {
+    const on = engine.toggleDebugInfiniteHealth();
+    toastFn?.(on ? 'DEBUG: INFINITE HEALTH ON' : 'DEBUG: INFINITE HEALTH OFF', false);
     refresh();
   });
 

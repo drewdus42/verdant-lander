@@ -5,6 +5,7 @@
 import { PALETTE, TILE } from './palette.js';
 import { TILE_SIZE } from './worldGen.js';
 
+
 function hash2d(x, y) {
   let n = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263)) ^ 0x5bf03635;
   n = Math.imul(n ^ (n >>> 13), 1274126177);
@@ -20,6 +21,9 @@ export class PixelRenderer {
     this.lightCanvas = document.createElement('canvas');
     this.lctx = this.lightCanvas.getContext('2d');
 
+    // Cached radial glow sprite reused by every crystal outcrop (zero per-frame gradient allocations)
+    this.crystalGlow = this.makeGlowSprite(96);
+
     // Pre-computed lightweight vector terrain metadata (rendered live at native DPI for infinite zoom crispness!)
     this.terrainCache = null;
 
@@ -32,6 +36,22 @@ export class PixelRenderer {
     this.layoutMode = 'landscape';
 
     this.resize();
+  }
+
+  makeGlowSprite(size) {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const g = c.getContext('2d');
+    const half = size / 2;
+    const grd = g.createRadialGradient(half, half, 0, half, half, half);
+    grd.addColorStop(0, 'rgba(255, 138, 228, 0.78)');
+    grd.addColorStop(0.3, 'rgba(228, 78, 214, 0.40)');
+    grd.addColorStop(0.6, 'rgba(124, 62, 240, 0.16)');
+    grd.addColorStop(1, 'rgba(60, 0, 120, 0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, size, size);
+    return c;
   }
 
   resize() {
@@ -169,6 +189,61 @@ export class PixelRenderer {
       rowRuns[ty] = runs;
     }
 
+    // 1b. Bake wavy sedimentary striations into every rock run. Each run is split into
+    // constant-band spans once here, so per-frame drawing stays a handful of plain rects.
+    const STRATE_BAND_H = 5 * S;
+    const STRATE_FREQ = 0.019;
+    const STRATE_PHASE = ((world.seed ?? 1) % 977) * 0.041;
+    const strateWave = (wx) =>
+      Math.sin(wx * STRATE_FREQ + STRATE_PHASE) * 7.4 +
+      Math.sin(wx * STRATE_FREQ * 2.63 + STRATE_PHASE * 1.7) * 3.1;
+    const strateShade = (wx, wy) => Math.floor((wy + strateWave(wx)) / STRATE_BAND_H);
+    const isStriatedRock = (t) => t === TILE.SURFACE_ROCK || t === TILE.CAVE_ROCK;
+
+    for (let ty = 0; ty < rows; ty++) {
+      const runs = rowRuns[ty];
+      const yMid = ty * S + S * 0.5;
+      for (let i = 0; i < runs.length; i++) {
+        const r = runs[i];
+        if (!isStriatedRock(r.type)) continue;
+        if (r.x1 - r.x0 < 2) continue;
+        const spans = [];
+        let curX = r.x0;
+        let curK = strateShade(curX, yMid);
+        const step = 5;
+        for (let x = r.x0 + step; x < r.x1; x += step) {
+          const k = strateShade(x, yMid);
+          if (k === curK) continue;
+          // Bisect the band crossing so the layer edge reads as a smooth wave, not a staircase
+          let lo = x - step;
+          let hi = x;
+          for (let it = 0; it < 5; it++) {
+            const mid = (lo + hi) * 0.5;
+            if (strateShade(mid, yMid) === curK) lo = mid;
+            else hi = mid;
+          }
+          spans.push({ x0: curX, x1: hi, k: curK });
+          curX = hi;
+          curK = strateShade(curX, yMid);
+        }
+        spans.push({ x0: curX, x1: r.x1, k: curK });
+        r.strateSpans = spans;
+      }
+    }
+
+    // Depth-graded striation tints: bands fade toward violet near the surface and deepen to
+    // near-black sediment as the rock goes down, so caves read darker than cliff tops.
+    const STRATE_STEPS = 9;
+    const strateLightTints = [];
+    const strateDarkTints = [];
+    const strateSeamTints = [];
+    for (let i = 0; i < STRATE_STEPS; i++) {
+      const t = i / (STRATE_STEPS - 1);
+      strateLightTints.push(`rgba(198, 96, 255, ${(0.115 * (1 - 0.6 * t)).toFixed(3)})`);
+      strateDarkTints.push(`rgba(2, 0, 8, ${(0.17 + 0.37 * t).toFixed(3)})`);
+      strateSeamTints.push(`rgba(255, 128, 222, ${(0.125 * (1 - 0.7 * t)).toFixed(3)})`);
+    }
+
     // 2. Precompute vertical rock grid segments every 3 columns (zero clip path needed!)
     const vertGridSegs = [];
     for (let tx = 0; tx < cols; tx += 3) {
@@ -220,6 +295,10 @@ export class PixelRenderer {
       wallRightCave,
       caveCeilRuns,
       vertGridSegs,
+      strateLightTints,
+      strateDarkTints,
+      strateSeamTints,
+      strateSteps: STRATE_STEPS,
       surfGrad,
       caveGrad,
       floorGrad,
@@ -247,6 +326,10 @@ export class PixelRenderer {
       wallRightCave,
       caveCeilRuns,
       vertGridSegs,
+      strateLightTints,
+      strateDarkTints,
+      strateSeamTints,
+      strateSteps,
       surfGrad,
       caveGrad,
       floorGrad,
@@ -280,10 +363,31 @@ export class PixelRenderer {
 
         ctx.fillRect(sx - 0.15, py - 0.15, rw + 0.3, S + 0.3);
 
-        // Subtle alternating synthwave rock strata tint strictly inside solid runs (no clip mask!)
-        if (r.type === TILE.SURFACE_ROCK && ((ty >> 2) & 1) === 0) {
-          ctx.fillStyle = 'rgba(180, 56, 235, 0.08)';
-          ctx.fillRect(sx, py, rw, S);
+        // Wavy sedimentary striations (baked band spans) give every rock face layered strata,
+        // graded darker the deeper the row sits in the rock column.
+        const spans = r.strateSpans;
+        if (spans) {
+          const depthRaw = Math.min(1, Math.max(0, (ty - 42) / Math.max(1, rows - 52)));
+          const depthT = Math.pow(depthRaw, 0.62);
+          const di = Math.min(strateSteps - 1, Math.round(depthT * (strateSteps - 1)));
+          const lightTint = strateLightTints[di];
+          const darkTint = strateDarkTints[di];
+          const seamTint = strateSeamTints[di];
+          for (let k = 0; k < spans.length; k++) {
+            const sp = spans[k];
+            const mod = ((sp.k % 3) + 3) % 3;
+            if (mod === 0) continue;
+            const ssx = Math.max(minX, sp.x0);
+            const sex = Math.min(maxX, sp.x1);
+            if (sex <= ssx) continue;
+            ctx.fillStyle = mod === 1 ? lightTint : darkTint;
+            ctx.fillRect(ssx, py, sex - ssx, S + 0.3);
+            // Thin seam line at each layer boundary for that crisp sediment edge
+            if (sp.x0 > minX - 1 && sp.x0 < maxX + 1) {
+              ctx.fillStyle = seamTint;
+              ctx.fillRect(sp.x0 - 0.4, py, 0.9, S + 0.3);
+            }
+          }
         }
       }
     }
@@ -449,6 +553,9 @@ export class PixelRenderer {
     this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, false);
     this.drawPonds(ctx, world, camX, camY, viewW, viewH, time, false);
 
+    // Crystal outcrop bloom sits under the terrain pass so rock masks it
+    this.drawPropGlows(ctx, world, camX, camY, viewW, viewH, time);
+
     // Live Native-DPI Vector Terrain & Landing Pads (infinitely sharp at any zoom!)
     this.drawVectorTerrain(ctx, world, camX, camY, viewW, viewH);
 
@@ -456,6 +563,7 @@ export class PixelRenderer {
     this.drawWaterfalls(ctx, world, camX, camY, viewW, viewH, time);
 
     this.drawProps(ctx, world, camX, camY, viewW, viewH, time);
+    this.drawHarvestBeams(ctx, state.harvestBeams, time);
     this.drawPads(ctx, world, camX, camY, viewW, viewH, time, activeMission);
     this.drawCollectibles(ctx, world, camX, camY, viewW, viewH, time);
     this.drawParticles(ctx, particles, world);
@@ -1117,8 +1225,71 @@ export class PixelRenderer {
     ctx.restore();
   }
 
+  // Additive bloom around crystal outcrops. Drawn before the terrain pass so solid rock
+  // occludes the light instead of the halo painting over cliff faces.
+  drawPropGlows(ctx, world, camX, camY, viewW, viewH, time) {
+    const glow = this.crystalGlow;
+    if (!glow) return;
+    const gl = ctx.globalAlpha;
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of world.props) {
+      if (p.type !== 'crystal_cluster' || p.harvested) continue;
+      if (p.x < camX - 90 || p.x > camX + viewW + 90 || p.y < camY - 90 || p.y > camY + viewH + 90) continue;
+      const sc = p.scale ?? 1;
+      const rad = 32 + 24 * sc;
+      const pulse = 0.86 + Math.sin(time * 2.1 + p.x * 0.037) * 0.14;
+      // Centre the bloom on the shard tips, not under the outcrop base
+      const gx = p.x + 4;
+      const gy = p.y - 9 * sc;
+      ctx.globalAlpha = Math.min(1, 0.62 * pulse + 0.18 * sc);
+      ctx.drawImage(glow, gx - rad, gy - rad, rad * 2, rad * 2);
+    }
+    ctx.globalAlpha = gl;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // Cutting laser fired from a landed lander into a crystal outcrop
+  drawHarvestBeams(ctx, beams, time) {
+    if (!beams || beams.length === 0) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (const b of beams) {
+      const prog = Math.min(1, b.t / b.life);
+      const flicker = 0.82 + Math.sin(time * 62 + b.x0 * 0.05) * 0.18;
+      const alpha = (1 - prog * 0.35) * flicker;
+
+      ctx.strokeStyle = `rgba(255, 70, 190, ${(0.5 * alpha).toFixed(3)})`;
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(b.x0, b.y0);
+      ctx.lineTo(b.x1, b.y1);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(190, 245, 255, ${(0.95 * alpha).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(b.x0, b.y0);
+      ctx.lineTo(b.x1, b.y1);
+      ctx.stroke();
+
+      // Impact flare on the shards
+      const flare = 5 + Math.sin(time * 40 + b.x1) * 1.6 + prog * 3;
+      const grad = ctx.createRadialGradient(b.x1, b.y1, 0.5, b.x1, b.y1, flare * 2.6);
+      grad.addColorStop(0, `rgba(255, 255, 255, ${(0.9 * alpha).toFixed(3)})`);
+      grad.addColorStop(0.4, `rgba(255, 92, 220, ${(0.55 * alpha).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(120, 60, 255, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(b.x1, b.y1, flare * 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   drawProps(ctx, world, camX, camY, viewW, viewH, time) {
     for (const p of world.props) {
+      if (p.harvested) continue;
       if (p.x < camX - 36 || p.x > camX + viewW + 36 || p.y < camY - 40 || p.y > camY + viewH + 40) continue;
       this.sprites.drawProp(ctx, p, time);
     }
@@ -1459,6 +1630,27 @@ export class PixelRenderer {
       lctx.fillStyle = gc;
       lctx.beginPath();
       lctx.arc(c.x, c.y, cr, 0, Math.PI * 2);
+      lctx.fill();
+    }
+
+    // Crystal outcrops are emitters: punch their own light out of the darkness mask so the
+    // shards and their bloom stay fully lit no matter how deep the cave is.
+    const visW = cssW / worldToCss;
+    const visH = cssH / worldToCss;
+    for (const p of world.props) {
+      if (p.type !== 'crystal_cluster' || p.harvested) continue;
+      if (p.x < camX - 60 || p.x > camX + visW + 60 || p.y < camY - 60 || p.y > camY + visH + 60) continue;
+      const sc = p.scale ?? 1;
+      const gx = p.x + 4;
+      const gy = p.y - 8 * sc;
+      const cr = 16 + 17 * sc;
+      const gc = lctx.createRadialGradient(gx, gy, 1, gx, gy, cr);
+      gc.addColorStop(0, 'rgba(255,255,255,1)');
+      gc.addColorStop(0.5, 'rgba(255,255,255,0.68)');
+      gc.addColorStop(1, 'rgba(255,255,255,0)');
+      lctx.fillStyle = gc;
+      lctx.beginPath();
+      lctx.arc(gx, gy, cr, 0, Math.PI * 2);
       lctx.fill();
     }
 

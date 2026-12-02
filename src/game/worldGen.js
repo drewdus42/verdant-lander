@@ -43,12 +43,15 @@ export function generateSector(sectorNum, seedInput) {
   const seed = seedInput || (Date.now() ^ (sectorNum * 2654435761));
   const rand = mulberry32(seed);
 
-  // Progressive sector scaling: the island gets WIDER with greater pad spacing, but the map
-  // height (and therefore the cave depth) stays fixed so later sectors don't just go deeper.
+  // Progressive sector scaling: the island widens gently so the AVERAGE pad-to-pad hop tracks
+  // 50 tiles in sector 1 and grows ~10 tiles per sector (50, 60, 70...). Map height stays fixed.
   const stage = Math.max(0, sectorNum - 1);
-  const cols = Math.min(392, 240 + stage * 36);
+  const padSpanTiles = 50 + stage * 10;
+  // The island only has to span the pad ring (~2.6 hops) plus both beaches, so it grows in
+  // small, even steps instead of jumping 36 columns per sector.
+  // Beaches eat ~70 columns per side, so the island always needs room for the pad ring on top.
+  const cols = Math.round(Math.min(470, 146 + padSpanTiles * 2.6));
   const rows = 124;
-  const minPadHorizDist = Math.min(82, 24 + stage * 14);
   const tiles = new Uint8Array(cols * rows);
 
   const idx = (x, y) => y * cols + x;
@@ -225,6 +228,35 @@ export function generateSector(sectorNum, seedInput) {
     }
   }
 
+  // Cavern with a dead-flat floor: an ellipse whose bottom is sliced off, so the lander
+  // always has a wide level shelf to settle on instead of a bowl of loose ledges.
+  function carveFlatCavern(cx, cy, rx, ry, floorDrop = 0.5) {
+    const x0 = Math.max(4, Math.floor(cx - rx - 1));
+    const x1 = Math.min(cols - 5, Math.ceil(cx + rx + 1));
+    const y0 = Math.max(8, Math.floor(cy - ry - 1));
+    const floorY = Math.round(cy + ry * floorDrop);
+    const y1 = Math.min(rows - 6, Math.max(Math.ceil(cy + ry + 1), floorY + 1));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const dx = (x - cx) / rx;
+        const dy = (y - cy) / ry;
+        if (dx * dx + dy * dy > 1.0) continue;
+        set(x, y, y <= floorY ? TILE.AIR : TILE.CAVE_ROCK);
+      }
+    }
+    // Solid, level floor beneath the carved span (no thin plates hanging in the dark)
+    for (let x = x0; x <= x1; x++) {
+      const dx = (x - cx) / rx;
+      if (Math.abs(dx) > 0.92) continue;
+      const support = Math.round(cy + ry * Math.sqrt(Math.max(0, 1 - dx * dx)));
+      const top = Math.min(floorY + 1, support);
+      for (let y = top; y <= Math.min(rows - 3, floorY + 3); y++) {
+        set(x, y, TILE.CAVE_ROCK);
+      }
+    }
+    return floorY;
+  }
+
   function carveTunnel(x0, y0, x1, y1, radiusX, radiusY) {
     const dist = Math.hypot(x1 - x0, y1 - y0);
     const steps = Math.max(12, Math.ceil(dist * 1.4));
@@ -340,11 +372,11 @@ export function generateSector(sectorNum, seedInput) {
     shafts.push({ x: sx, topY: sy, bottomX: targetChamber.x, bottomY: targetChamber.y });
   }
 
-  // Carve main crystal chambers
+  // Carve main crystal chambers as wide, flat-floored caverns
   for (const ch of chambers) {
-    carveCircle(ch.x, ch.y, ch.rx, ch.ry);
-    carveCircle(ch.x - ch.rx * 0.45, ch.y + 1, ch.rx * 0.55, ch.ry * 0.72);
-    carveCircle(ch.x + ch.rx * 0.45, ch.y - 1, ch.rx * 0.55, ch.ry * 0.72);
+    ch.floorY = carveFlatCavern(ch.x, ch.y, ch.rx, ch.ry, 0.55);
+    carveFlatCavern(ch.x - ch.rx * 0.45, ch.y + 1, ch.rx * 0.55, ch.ry * 0.72, 0.55);
+    carveFlatCavern(ch.x + ch.rx * 0.45, ch.y - 1, ch.rx * 0.55, ch.ry * 0.72, 0.55);
   }
 
   // Connect adjacent primary chambers with spacious tunnels
@@ -365,7 +397,16 @@ export function generateSector(sectorNum, seedInput) {
     carveTunnel(deepLeft.x, deepLeft.y, deepRight.x, deepRight.y, 5.2, 4.6);
   }
 
-  // 3. Stylize Cave Floors cleanly (no blocky crystal squares on cave walls!)
+  // Flat-floored caverns between the chambers: wide shelves the lander can actually settle on.
+  const flatHallCount = 1 + (stage >= 2 ? 1 : 0);
+  for (let i = 0; i < flatHallCount; i++) {
+    const hx = Math.round(inlandMin + 16 + rand() * Math.max(1, interiorSpan - 32));
+    if (Math.abs(hx - baseX) < 14) continue;
+    const fy = Math.min(rows - 12, Math.round(92 + rand() * 8));
+    carveFlatCavern(hx, fy - 8, 12 + rand() * 5, 9 + rand() * 2, 0.9);
+  }
+
+  // Stylize Cave Floors cleanly (no blocky crystal squares on cave walls!)
   for (let x = 24; x < cols - 24; x++) {
     for (let y = 55; y < rows - 2; y++) {
       if (get(x, y) === TILE.CAVE_ROCK) {
@@ -455,69 +496,122 @@ export function generateSector(sectorNum, seedInput) {
   flattenAndPlacePad(baseX, baseY, 9, false, true, 'BASE');
 
   // Surface Outpost Pads — spread progressively farther horizontally in higher sectors, safely inland of the beaches!
-  const minSurfaceDist = minPadHorizDist;
-  const surfaceFracs = [0.27, 0.73, 0.37, 0.63];
-  const shuffledSurfaceNames = [...SURFACE_PAD_NAMES].sort(() => rand() - 0.5);
-  let surfCount = 0;
-  for (const frac of surfaceFracs) {
-    if (surfCount >= 3) break;
-    let px = Math.round(cols * frac);
-    // Nudge clear of sinkhole mouths
-    for (const sx of sinkholeXs) {
-      if (Math.abs(px - sx) < 15) px += px < sx ? -15 : 15;
-    }
-    px = Math.max(inlandMin, Math.min(cols - 1 - inlandMin, px));
-
-    // Enforce progressive minimum horizontal distance from Base AND all existing surface pads!
-    const tooCloseToSurfacePad = (candX) =>
-      pads.some((p) => !p.isCave && Math.abs(candX - Math.round(p.x / TILE_SIZE)) < minSurfaceDist);
-
-    if (tooCloseToSurfacePad(px)) {
-      const dir = px < baseX ? -1 : 1;
-      let shifted = px;
-      for (let step = 0; step < 30; step++) {
-        shifted += dir * 3;
-        if (shifted < inlandMin || shifted > cols - 1 - inlandMin) break;
-        if (!tooCloseToSurfacePad(shifted) && !sinkholeXs.some((sx) => Math.abs(shifted - sx) < 12)) {
-          px = shifted;
-          break;
-        }
-      }
-    }
-
-    if (tooCloseToSurfacePad(px)) continue;
-    if (sinkholeXs.some((sx) => Math.abs(px - sx) < 11)) continue;
-
+  const inlandLo = inlandMin;
+  const inlandHi = cols - 1 - inlandMin;
+  const clampPadX = (x) => Math.max(inlandLo, Math.min(inlandHi, Math.round(x)));
+  // Hard floor on pad-to-pad spacing (any pad pair, surface or cave) so pads never crowd each other
+  const minPadGap = Math.max(22, Math.round(padSpanTiles * 0.45));
+  const minPadGapRelaxed = Math.round(minPadGap * 0.82);
+  const padGapOkAt = (cx, cy, gap) =>
+    pads.every((p) => Math.hypot(cx - p.x / TILE_SIZE, cy - p.tileY) >= gap);
+  const padGapOk = (cx, cy) => padGapOkAt(cx, cy, minPadGap);
+  const nearSinkhole = (candX) => sinkholeXs.some((sx) => Math.abs(candX - sx) < 8);
+  const surfaceYFor = (px) => {
     let py = 12;
     while (py < SEA_LEVEL_TILE - 2 && get(px, py) === TILE.AIR) py++;
-    if (py >= SEA_LEVEL_TILE - 2) py = 42;
-    flattenAndPlacePad(px, py, 7, false, false, shuffledSurfaceNames[surfCount]);
-    surfCount++;
+    return py >= SEA_LEVEL_TILE - 2 ? 42 : py;
+  };
+
+  const surfaceOffsets = [-0.9, 0.9, -0.5, 1.27, -1.27, 0.52];
+  const shuffledSurfaceNames = [...SURFACE_PAD_NAMES].sort(() => rand() - 0.5);
+  let surfCount = 0;
+
+  for (const off of surfaceOffsets) {
+    if (surfCount >= 3) break;
+    const target = clampPadX(baseX + off * padSpanTiles);
+    // Slide outward from the ideal spot until we find clear ground away from pads and sinkholes
+    for (let step = 0; step <= 12; step++) {
+      const dirs = step === 0 ? [0] : [-1, 1];
+      let placed = false;
+      for (const dir of dirs) {
+        const cand = clampPadX(target + dir * step * 4);
+        if (nearSinkhole(cand)) continue;
+        const candY = surfaceYFor(cand);
+        if (!padGapOk(cand, candY)) continue;
+        flattenAndPlacePad(cand, candY, 7, false, false, shuffledSurfaceNames[surfCount]);
+        surfCount++;
+        placed = true;
+        break;
+      }
+      if (placed) break;
+    }
   }
 
   // Deep Cave Pads — prioritize deeper chambers AND wider horizontal separation in higher sectors!
   const shuffledCaveNames = [...CAVE_PAD_NAMES].sort(() => rand() - 0.5);
-  const deepFirst = [...chambers].sort((a, b) => (b.y - a.y) + (Math.abs(b.x - baseX) - Math.abs(a.x - baseX)) * 0.35);
-  const chosenChambers = [];
-  for (const ch of deepFirst) {
-    if (chosenChambers.length >= 3) break;
-    if (chosenChambers.every((c) => Math.abs(c.x - ch.x) >= minPadHorizDist * 0.72)) {
-      chosenChambers.push(ch);
-    }
-  }
-  // Fallback if sector spacing was tight
-  for (const ch of deepFirst) {
-    if (chosenChambers.length >= 3) break;
-    if (!chosenChambers.includes(ch)) chosenChambers.push(ch);
-  }
-
-  chosenChambers.forEach((ch, idxCh) => {
+  const caveYFor = (ch) => {
     const px = Math.round(ch.x);
     let py = Math.round(ch.y);
     while (py < rows - 5 && get(px, py) === TILE.AIR) py++;
     if (py >= rows - 5) py = Math.min(rows - 6, Math.round(ch.y + ch.ry - 1));
+    return { px, py };
+  };
+
+  const chosenChambers = [];
+  const caveOffsets = [-0.8, 0.86, 1.21, -1.18, 0.4, -0.4];
+  for (const off of caveOffsets) {
+    if (chosenChambers.length >= 3) break;
+    const targetX = baseX + off * padSpanTiles;
+    const ranked = [...chambers]
+      .filter((c) => !chosenChambers.includes(c))
+      .sort((a, b) => Math.abs(a.x - targetX) - Math.abs(b.x - targetX));
+    const cand = ranked.find((c) => {
+      const { px, py } = caveYFor(c);
+      return padGapOk(px, py) && chosenChambers.every((k) => Math.hypot(c.x - k.x, c.y - k.y) >= minPadGap);
+    });
+    if (cand) chosenChambers.push(cand);
+  }
+  // Second pass: relax the gap slightly rather than losing a whole cave pad
+  if (chosenChambers.length < 3) {
+    for (const off of caveOffsets) {
+      if (chosenChambers.length >= 3) break;
+      const targetX = baseX + off * padSpanTiles;
+      const ranked = [...chambers]
+        .filter((c) => !chosenChambers.includes(c))
+        .sort((a, b) => Math.abs(a.x - targetX) - Math.abs(b.x - targetX));
+      const cand = ranked.find((c) => {
+        const { px, py } = caveYFor(c);
+        return (
+          padGapOkAt(px, py, minPadGapRelaxed) &&
+          chosenChambers.every((k) => Math.hypot(c.x - k.x, c.y - k.y) >= minPadGapRelaxed)
+        );
+      });
+      if (cand) chosenChambers.push(cand);
+    }
+  }
+
+  // Fallback: take whichever remaining chamber sits farthest away, still respecting the pad gap
+  while (chosenChambers.length < 3) {
+    let best = null;
+    let bestScore = -1;
+    for (const ch of chambers) {
+      if (chosenChambers.includes(ch)) continue;
+      const { px, py } = caveYFor(ch);
+      if (!padGapOkAt(px, py, minPadGapRelaxed)) continue;
+      const score = chosenChambers.length
+        ? Math.min(...chosenChambers.map((c) => Math.hypot(c.x - ch.x, c.y - ch.y)))
+        : 1e6;
+      if (score > bestScore) {
+        bestScore = score;
+        best = ch;
+      }
+    }
+    if (!best) break;
+    chosenChambers.push(best);
+  }
+
+  chosenChambers.forEach((ch, idxCh) => {
+    const { px, py } = caveYFor(ch);
     flattenAndPlacePad(px, py, 7, true, false, shuffledCaveNames[idxCh % shuffledCaveNames.length]);
   });
+
+  // Repair pad decks: a deeper pad's headroom carve can graze an earlier deck's tiles
+  for (const pad of pads) {
+    for (let tx = pad.tileX; tx < pad.tileX + pad.tileW; tx++) {
+      if (tx < 0 || tx >= cols) continue;
+      if (get(tx, pad.tileY) !== TILE.PAD) set(tx, pad.tileY, TILE.PAD);
+    }
+  }
 
   // Cleanup pass: eliminate any accidental thin 1-tile-wide dangling vertical spikes/slivers!
   for (let pass = 0; pass < 2; pass++) {
@@ -1159,6 +1253,24 @@ export function generateSector(sectorNum, seedInput) {
   }
 
   // Cave props: ferns, crystal clusters on floors, hanging stalactites on ceilings
+  // Outcrops keep a clear standoff from each other so they read as distinct mining spots
+  const OUTCROP_MIN_GAP = 8;
+  const outcropSpots = [];
+
+  // An outcrop is only minable if the lander can actually set down next to it, so require a
+  // wide, unbroken floor shelf with clear headroom above (no narrow ledges or wall pockets).
+  const isLandingShelf = (fx, fy) => {
+    if (get(fx, fy) !== TILE.CAVE_FLOOR) return false;
+    for (let dx = -2; dx <= 2; dx++) {
+      if (get(fx + dx, fy) !== TILE.CAVE_FLOOR) return false;
+      if (dx === 0) continue;
+      if (get(fx + dx, fy - 1) !== TILE.AIR) return false;
+    }
+    for (let dy = 1; dy <= 6; dy++) {
+      if (get(fx, fy - dy) !== TILE.AIR) return false;
+    }
+    return true;
+  };
   for (let x = 8; x < cols - 8; x += 2) {
     for (let y = 58; y < rows - 5; y++) {
       if (get(x, y) === TILE.AIR) {
@@ -1167,21 +1279,18 @@ export function generateSector(sectorNum, seedInput) {
           const r = rand();
           if (r < 0.14) {
             props.push({ type: 'fern', x: x * TILE_SIZE, y: (y + 1) * TILE_SIZE });
-          } else if (r < 0.54) {
-            // Rich crystal outcrops: varied sizes plus occasional satellite shards beside the main cluster
-            props.push({
-              type: 'crystal_cluster',
-              x: x * TILE_SIZE,
-              y: (y + 1) * TILE_SIZE,
-              scale: 0.62 + rand() * 0.9,
-              flip: rand() < 0.5
-            });
-            if (rand() < 0.3 && get(x + 1, y) === TILE.AIR && get(x + 1, y + 1) === TILE.CAVE_FLOOR) {
+          } else if (r < 0.28) {
+            const fy = y + 1;
+            const clearOfOutcrops =
+              isLandingShelf(x, fy) &&
+              outcropSpots.every((s2) => Math.hypot(s2.x - x, s2.y - fy) >= OUTCROP_MIN_GAP);
+            if (clearOfOutcrops) {
+              outcropSpots.push({ x, y: fy });
               props.push({
                 type: 'crystal_cluster',
-                x: (x + 1) * TILE_SIZE,
-                y: (y + 1) * TILE_SIZE,
-                scale: 0.42 + rand() * 0.32,
+                x: x * TILE_SIZE,
+                y: fy * TILE_SIZE,
+                scale: 0.62 + rand() * 0.9,
                 flip: rand() < 0.5
               });
             }
@@ -1209,6 +1318,44 @@ export function generateSector(sectorNum, seedInput) {
     }
   }
 
+  // Guarantee a minimum number of mineable cave outcrops, always on a landable shelf
+  const MIN_CAVE_OUTCROPS = 4;
+  if (outcropSpots.length < MIN_CAVE_OUTCROPS) {
+    const candidates = [];
+    for (let x = 8; x < cols - 8; x++) {
+      for (let y = 58; y < rows - 6; y++) {
+        if (!isLandingShelf(x, y + 1)) continue;
+        if (nearAnyPad(x, true) || inAnyPond(x, y + 1)) continue;
+        candidates.push({ x, y: y + 1 });
+      }
+    }
+    while (outcropSpots.length < MIN_CAVE_OUTCROPS && candidates.length > 0) {
+      let bestIdx = -1;
+      let bestScore = -1;
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i];
+        const score = outcropSpots.length
+          ? Math.min(...outcropSpots.map((s2) => Math.hypot(s2.x - c.x, s2.y - c.y)))
+          : 1e6;
+        if (score >= OUTCROP_MIN_GAP && score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx < 0) break;
+      const spot = candidates[bestIdx];
+      candidates.splice(bestIdx, 1);
+      outcropSpots.push(spot);
+      props.push({
+        type: 'crystal_cluster',
+        x: spot.x * TILE_SIZE,
+        y: spot.y * TILE_SIZE,
+        scale: 0.62 + rand() * 0.9,
+        flip: rand() < 0.5
+      });
+    }
+  }
+
   // Skylight Beams in Cave Chambers (iconic Image 2 diagonal glowing shafts!)
   for (const ch of chambers) {
     if (ch.skylight) {
@@ -1223,59 +1370,8 @@ export function generateSector(sectorNum, seedInput) {
     }
   }
 
-  // Collectible Moon Crystals: 5 scarce crystals per sector (3 in caves + 2 on surface; meteors can also drop more!)
-  // Crystals never spawn within 10 tiles of another crystal so pickups stay distinct and readable.
-  const CRYSTAL_MIN_GAP_TILES = 10;
-  const farFromCrystals = (tx, ty) =>
-    collectibles.every(
-      (c) => Math.hypot(c.x / TILE_SIZE - 0.5 - tx, c.y / TILE_SIZE - 0.5 - ty) >= CRYSTAL_MIN_GAP_TILES
-    );
-
-  let crystalId = 0;
-  const shuffledChambers = [...chambers].sort(() => rand() - 0.5);
-  let caveCrystals = 0;
-  for (const ch of shuffledChambers) {
-    if (caveCrystals >= 3) break;
-    for (let tries = 0; tries < 24; tries++) {
-      const cx = Math.round(ch.x + (rand() - 0.5) * ch.rx * 1.3);
-      const cy = Math.round(ch.y + (rand() - 0.5) * ch.ry * 0.9);
-      if (
-        get(cx, cy) === TILE.AIR &&
-        getWater(cx, cy) === 0 &&
-        getWater(cx, cy + 1) === 0 &&
-        farFromCrystals(cx, cy)
-      ) {
-        collectibles.push({
-          id: crystalId++,
-          x: cx * TILE_SIZE + 4,
-          y: cy * TILE_SIZE + 4,
-          amount: 1,
-          collected: false,
-          bobPhase: rand() * Math.PI * 2
-        });
-        caveCrystals++;
-        break;
-      }
-    }
-  }
-  // 2 surface crystals above scenic ridges & beaches
-  let surfaceCrystals = 0;
-  for (let tries = 0; tries < 40 && surfaceCrystals < 2; tries++) {
-    const cx = Math.floor(shorelineDist + 4 + rand() * (cols - (shorelineDist + 4) * 2));
-    if (Math.abs(cx - baseX) < 16) continue;
-    const cy = Math.max(12, surfaceY[cx] - Math.floor(4 + rand() * 6));
-    if (get(cx, cy) === TILE.AIR && farFromCrystals(cx, cy)) {
-      collectibles.push({
-        id: crystalId++,
-        x: cx * TILE_SIZE + 4,
-        y: cy * TILE_SIZE + 4,
-        amount: 1,
-        collected: false,
-        bobPhase: rand() * Math.PI * 2
-      });
-      surfaceCrystals++;
-    }
-  }
+  // No floating pickups any more: crystals are mined out of cave outcrops with the landing laser.
+  // Meteor strikes also seed fresh outcrops on the surface (see engine meteorBlast).
 
   // Gentle surface breeze that intensifies slightly in later sectors
   const surfaceWind = (rand() < 0.5 ? -1 : 1) * (4 + Math.min(18, (sectorNum - 1) * 4) * rand());
@@ -1321,6 +1417,7 @@ export function generateSector(sectorNum, seedInput) {
     shafts,
     chambers,
     surfaceWind,
+    outcropMinGap: OUTCROP_MIN_GAP,
     getTile,
     getWater
   };

@@ -233,6 +233,12 @@ export class RetroAudio {
     this.tone(1320, 0.12, 'triangle', 0.09, 1760, 0.06);
   }
 
+  playLaser() {
+    this.unlock();
+    this.tone(1500, 0.16, 'sawtooth', 0.06, 240, 0);
+    this.tone(920, 0.1, 'square', 0.045, 320, 0.04);
+  }
+
   playHit() {
     this.tone(140, 0.15, 'sawtooth', 0.14, 48, 0);
   }
