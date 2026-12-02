@@ -1,4 +1,4 @@
-// Responsive Pixel-Art UI Overlays (Title, Base Command/Workshop, Roguelike Perk Draft, Pause, Game Over)
+// Responsive Synthwave UI Overlays (Title, Base Command/Workshop/Hangar, Perk Draft, Pause, Debug, Game Over)
 
 import { CHASSIS_LIST, WORKSHOP_UPGRADES, PERK_POOL } from '../game/upgrades.js';
 
@@ -35,6 +35,34 @@ function toggleAppFullscreen() {
   }
 }
 
+function drawChassisPreview(canvas, engine, chassisId, highlighted = false) {
+  const pCtx = canvas?.getContext('2d');
+  if (!pCtx || !engine.renderer?.sprites?.drawLander) return;
+
+  const pw = canvas.width;
+  const ph = canvas.height;
+  const bg = pCtx.createRadialGradient(pw * 0.5, ph * 0.45, 6, pw * 0.5, ph * 0.5, pw * 0.55);
+  bg.addColorStop(0, highlighted ? 'rgba(0, 245, 255, 0.24)' : 'rgba(255, 46, 151, 0.16)');
+  bg.addColorStop(1, 'rgba(12, 4, 30, 0.92)');
+  pCtx.fillStyle = bg;
+  pCtx.fillRect(0, 0, pw, ph);
+
+  pCtx.strokeStyle = 'rgba(0, 245, 255, 0.14)';
+  pCtx.lineWidth = 1;
+  for (let gy = ph * 0.62; gy < ph; gy += 12) {
+    pCtx.beginPath();
+    pCtx.moveTo(0, gy);
+    pCtx.lineTo(pw, gy);
+    pCtx.stroke();
+  }
+
+  pCtx.save();
+  pCtx.translate(pw * 0.5, ph * 0.45);
+  pCtx.scale(3.1, 3.1);
+  engine.renderer.sprites.drawLander(pCtx, chassisId, 0.42, 0.42, 0.4, null);
+  pCtx.restore();
+}
+
 export function renderOverlay(root, kind, engine, meta, saveMetaFn, toastFn) {
   root.innerHTML = '';
   if (!kind) return;
@@ -43,7 +71,7 @@ export function renderOverlay(root, kind, engine, meta, saveMetaFn, toastFn) {
   backdrop.className = `overlay-backdrop ${kind === 'title' ? 'title-mode' : ''}`;
 
   const panel = document.createElement('div');
-  panel.className = 'panel';
+  panel.className = `panel ${kind === 'title' ? 'panel-title-screen' : ''}`;
 
   if (kind === 'title') {
     buildTitlePanel(panel, engine, meta, saveMetaFn, toastFn);
@@ -56,7 +84,7 @@ export function renderOverlay(root, kind, engine, meta, saveMetaFn, toastFn) {
   } else if (kind === 'debug') {
     buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn);
   } else if (kind === 'gameover') {
-    buildGameOverPanel(panel, engine, meta);
+    buildGameOverPanel(panel, engine);
   }
 
   backdrop.appendChild(panel);
@@ -64,110 +92,52 @@ export function renderOverlay(root, kind, engine, meta, saveMetaFn, toastFn) {
 }
 
 function buildTitlePanel(panel, engine, meta, saveMetaFn, toastFn) {
+  const starter = CHASSIS_LIST[0];
+
   panel.innerHTML = `
     <div class="panel-scroll">
       <h1 class="panel-title">VERDANT LANDER</h1>
       <div class="panel-subtitle">ROGUELIKE SURFACE &amp; CRYSTAL CAVE COURIER</div>
 
       <div class="stat-row">
-        <div class="stat-chip">STAR CORES: <strong>${meta.starCores}</strong></div>
         <div class="stat-chip">BEST SECTOR: <strong>${meta.bestSector}</strong></div>
         <div class="stat-chip">DELIVERIES: <strong>${meta.totalDeliveries}</strong></div>
       </div>
 
-      <div class="section-head">
-        <span>SELECT LANDER CHASSIS</span>
-        <span>${meta.starCores} CORES</span>
+      <div class="starter-showcase">
+        <canvas class="starter-preview-canvas" id="title-preview-canvas" width="180" height="116"></canvas>
+        <div class="starter-info">
+          <div class="starter-name-row">
+            <strong>${starter.name}</strong>
+            <span class="card-tag surface">STARTER</span>
+          </div>
+          <div class="card-desc">${starter.desc}</div>
+          <div class="starter-specs">HP ${starter.stats.maxHull} · FUEL ${starter.stats.maxFuel}</div>
+        </div>
       </div>
-      <div class="grid-cards" id="chassis-grid"></div>
     </div>
 
     <div class="panel-footer">
       <div class="btn-row">
-        <button class="px-btn" id="btn-launch">LAUNCH EXPEDITION</button>
+        <button class="px-btn" id="btn-launch">LAUNCH NEW RUN</button>
         ${window.__pwaInstallPrompt ? `<button class="px-btn px-btn-amber" id="btn-install-pwa" style="flex: 0 0 auto;">⬇ INSTALL APP</button>` : ''}
         <button class="px-btn px-btn-secondary" id="btn-fs-title" style="flex: 0 0 auto;">${isFullscreenActive() ? 'EXIT FULLSCREEN' : '⛶ FULLSCREEN'}</button>
       </div>
     </div>
   `;
 
-  const grid = panel.querySelector('#chassis-grid');
-  for (const ch of CHASSIS_LIST) {
-    const unlocked = meta.unlockedChassis.includes(ch.id);
-    const selected = meta.selectedChassis === ch.id;
-    const card = document.createElement('div');
-    card.className = `card ${selected ? 'selected' : ''} ${!unlocked ? 'locked' : ''}`;
-    card.innerHTML = `
-      <div class="card-header">
-        <span>${ch.name}</span>
-        <span class="card-tag ${selected ? 'surface' : ''}">${selected ? 'EQUIPPED' : ch.tag}</span>
-      </div>
-      <div class="lander-preview-wrap">
-        <canvas class="lander-preview-canvas" width="176" height="112"></canvas>
-      </div>
-      <div class="card-desc">${ch.desc}</div>
-      <div class="card-footer">
-        <span>HP ${ch.stats.maxHull} · FUEL ${ch.stats.maxFuel}</span>
-        <span>${unlocked ? (selected ? 'READY' : 'SELECT') : `${ch.costCores}★ UNLOCK`}</span>
-      </div>
-    `;
+  drawChassisPreview(panel.querySelector('#title-preview-canvas'), engine, starter.id, true);
 
-    // Render crisp high-DPI vector preview of the actual lander spacecraft!
-    const pCanvas = card.querySelector('.lander-preview-canvas');
-    const pCtx = pCanvas.getContext('2d');
-    if (pCtx && engine.renderer?.sprites?.drawLander) {
-      const pw = pCanvas.width;
-      const ph = pCanvas.height;
-      // Subtle cyber-violet showcase backdrop with faint synth grid
-      const bg = pCtx.createRadialGradient(pw * 0.5, ph * 0.45, 6, pw * 0.5, ph * 0.5, pw * 0.55);
-      bg.addColorStop(0, selected ? 'rgba(0, 245, 255, 0.22)' : 'rgba(255, 46, 151, 0.16)');
-      bg.addColorStop(1, 'rgba(12, 4, 30, 0.92)');
-      pCtx.fillStyle = bg;
-      pCtx.fillRect(0, 0, pw, ph);
-
-      pCtx.strokeStyle = 'rgba(0, 245, 255, 0.14)';
-      pCtx.lineWidth = 1;
-      for (let gy = ph * 0.62; gy < ph; gy += 12) {
-        pCtx.beginPath();
-        pCtx.moveTo(0, gy);
-        pCtx.lineTo(pw, gy);
-        pCtx.stroke();
-      }
-
-      pCtx.save();
-      pCtx.translate(pw * 0.5, ph * 0.45);
-      pCtx.scale(3.1, 3.1);
-      engine.renderer.sprites.drawLander(pCtx, ch.id, 0.42, 0.42, 0.4, null);
-      pCtx.restore();
-    }
-    card.addEventListener('click', () => {
-      engine.audio.playClick();
-      if (unlocked) {
-        meta.selectedChassis = ch.id;
-        saveMetaFn();
-        renderOverlay(panel.closest('#overlay-root'), 'title', engine, meta, saveMetaFn, toastFn);
-      } else if (meta.starCores >= ch.costCores) {
-        meta.starCores -= ch.costCores;
-        meta.unlockedChassis.push(ch.id);
-        meta.selectedChassis = ch.id;
-        saveMetaFn();
-        engine.audio.playUpgrade();
-        toastFn(`${ch.name} UNLOCKED!`, false);
-        renderOverlay(panel.closest('#overlay-root'), 'title', engine, meta, saveMetaFn, toastFn);
-      } else {
-        toastFn(`NEED ${ch.costCores} STAR CORES (PLAY RUNS TO EARN)`, true);
-      }
-    });
-    grid.appendChild(card);
-  }
-
-  panel.querySelector('#btn-launch').addEventListener('click', () => {
-    engine.audio.playClick();
-    // Auto-enter fullscreen on mobile/touch browsers to hide browser address bar!
+  const launchFullscreenIfMobile = () => {
     if (!isFullscreenActive() && (navigator.maxTouchPoints > 0 || window.innerWidth <= 1024)) {
       requestAppFullscreen();
     }
-    engine.startNewRun(meta.selectedChassis);
+  };
+
+  panel.querySelector('#btn-launch').addEventListener('click', () => {
+    engine.audio.playClick();
+    launchFullscreenIfMobile();
+    engine.startNewRun();
   });
 
   const btnInstall = panel.querySelector('#btn-install-pwa');
@@ -198,49 +168,40 @@ function buildBasePanel(panel, engine, toastFn) {
   const l = engine.lander;
   const quotaMet = rs.sectorDeliveries >= rs.sectorQuota;
   const openContracts = engine.contracts.filter((c) => !c.completed);
+  const activeTab = engine.baseTab || 'missions';
 
-  // Docking at Verdant Base refills both Fuel and Hull to 100%!
+  // Docking at Base refills both Fuel and Hull to 100%!
   l.fuel = l.maxFuel;
   l.hull = l.maxHull;
 
+  const rerenderBase = () =>
+    renderOverlay(panel.closest('#overlay-root'), 'base', engine, engine.meta, engine.cb.onSaveMeta, toastFn);
+
   panel.innerHTML = `
-    <div class="panel-scroll">
-      <div class="section-head">
-        <span>BASE — SECTOR ${rs.sector}</span>
-        <span>${rs.credits} CR</span>
-      </div>
-
-      <div class="stat-row">
-        <div class="stat-chip">QUOTA: <strong>${rs.sectorDeliveries}/${rs.sectorQuota}</strong></div>
-        <div class="stat-chip">HULL: <strong>100% REPAIRED</strong></div>
-        <div class="stat-chip">FUEL: <strong>100% REFILLED</strong></div>
-      </div>
-
-      ${quotaMet ? `
-        <div class="btn-row">
-          <button class="px-btn px-btn-amber" id="btn-extract">
-            ASCEND TO SECTOR ${rs.sector + 1} (+ FREE PERK DRAFT)
-          </button>
-        </div>
-      ` : ''}
-
-      <div class="section-head">
-        <span>DELIVERY &amp; TRANSPORT CONTRACTS</span>
-        <span>${openContracts.length} OPEN</span>
-      </div>
-      <div class="grid-cards" id="contracts-grid"></div>
-
-      <div class="section-head">
-        <span>LANDER WORKSHOP UPGRADES</span>
-        <span>${rs.credits} CR</span>
-      </div>
-      <div class="grid-cards" id="workshop-grid"></div>
-
-      ${rs.perkList.length > 0 ? `
-        <div class="section-head"><span>ACTIVE PERKS</span><span>${rs.perkList.length}</span></div>
-        <div class="perk-pill-list" id="perk-pills"></div>
-      ` : ''}
+    <div class="section-head" style="flex: 0 0 auto;">
+      <span>BASE — SECTOR ${rs.sector}</span>
+      <span>
+        <span style="color: var(--accent-amber)">${rs.credits} CR</span>
+        &nbsp;·&nbsp;
+        <span style="color: var(--accent-cyan)">${rs.crystals} ◆</span>
+      </span>
     </div>
+
+    ${quotaMet ? `
+      <div class="btn-row" style="flex: 0 0 auto;">
+        <button class="px-btn px-btn-amber" id="btn-extract">
+          ASCEND TO SECTOR ${rs.sector + 1} (+ FREE PERK DRAFT)
+        </button>
+      </div>
+    ` : ''}
+
+    <div class="base-tabs" role="tablist">
+      <button class="base-tab ${activeTab === 'missions' ? 'active' : ''}" data-tab="missions" role="tab">MISSIONS (${openContracts.length})</button>
+      <button class="base-tab ${activeTab === 'workshop' ? 'active' : ''}" data-tab="workshop" role="tab">WORKSHOP</button>
+      <button class="base-tab ${activeTab === 'landers' ? 'active' : ''}" data-tab="landers" role="tab">LANDERS</button>
+    </div>
+
+    <div class="panel-scroll" id="base-tab-body"></div>
 
     <div class="panel-footer">
       <div class="btn-row">
@@ -249,86 +210,241 @@ function buildBasePanel(panel, engine, toastFn) {
     </div>
   `;
 
-  // Contracts grid
-  const cGrid = panel.querySelector('#contracts-grid');
-  if (openContracts.length === 0) {
-    cGrid.innerHTML = `<div class="card-desc">All contracts in Sector ${rs.sector} cleared! Ascend to Sector ${rs.sector + 1} for your free Roguelike Perk Draft.</div>`;
-  } else {
-    for (const c of openContracts) {
-      const isActive = engine.activeMission && engine.activeMission.id === c.id;
-      const zoneClass = c.zoneTag.includes('CAVE') ? 'cave' : 'surface';
-      const riskClass = c.riskTag === 'HEAVY' ? 'heavy' : c.riskTag === 'FRAGILE' || c.riskTag === 'GENTLE' ? 'fragile' : '';
+  // Wire tab switcher
+  panel.querySelectorAll('.base-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.tab;
+      if (next === engine.baseTab) return;
+      engine.audio.playClick();
+      engine.baseTab = next;
+      rerenderBase();
+    });
+  });
+
+  const body = panel.querySelector('#base-tab-body');
+
+  if (activeTab === 'missions') {
+    body.innerHTML = `
+      <div class="stat-row">
+        <div class="stat-chip">QUOTA: <strong>${rs.sectorDeliveries}/${rs.sectorQuota}</strong></div>
+        <div class="stat-chip">HULL: <strong>100% REPAIRED</strong></div>
+        <div class="stat-chip">FUEL: <strong>100% REFILLED</strong></div>
+      </div>
+
+      <div class="section-head">
+        <span>DELIVERY &amp; TRANSPORT CONTRACTS</span>
+        <span>CR + SPEED BONUS</span>
+      </div>
+      <div class="grid-cards" id="contracts-grid"></div>
+
+      ${rs.perkList.length > 0 ? `
+        <div class="section-head"><span>ACTIVE PERKS</span><span>${rs.perkList.length}</span></div>
+        <div class="perk-pill-list" id="perk-pills"></div>
+      ` : ''}
+    `;
+
+    const cGrid = body.querySelector('#contracts-grid');
+    if (openContracts.length === 0) {
+      cGrid.innerHTML = `<div class="card-desc">All contracts in Sector ${rs.sector} cleared! Ascend to Sector ${rs.sector + 1} for your free Roguelike Perk Draft.</div>`;
+    } else {
+      for (const c of openContracts) {
+        const isActive = engine.activeMission && engine.activeMission.id === c.id;
+        const zoneClass = c.zoneTag.includes('CAVE') ? 'cave' : 'surface';
+        const riskClass = c.riskTag === 'HEAVY' ? 'heavy' : c.riskTag === 'FRAGILE' || c.riskTag === 'GENTLE' ? 'fragile' : '';
+        const fromPad = engine.world.pads.find((p) => p.id === c.fromPadId);
+        const toPad = engine.world.pads.find((p) => p.id === c.toPadId);
+        const distM = fromPad && toPad ? Math.round(Math.hypot(toPad.x - fromPad.x, toPad.y - fromPad.y) / 8) : null;
+
+        const card = document.createElement('div');
+        card.className = `card ${isActive ? 'selected' : ''}`;
+        card.innerHTML = `
+          <div class="card-header">
+            <span>${c.title}</span>
+            <span class="card-tag ${zoneClass}">${c.zoneTag}${distM ? ` · ${distM}M` : ''}</span>
+          </div>
+          <div class="card-desc">${c.desc}</div>
+          <div class="card-footer">
+            <span class="card-tag ${riskClass}">${c.riskTag}</span>
+            <span style="color: var(--accent-amber)">+${Math.round(c.reward * rs.payoutMult)} CR ${isActive ? '✓' : ''}</span>
+          </div>
+        `;
+        card.addEventListener('click', () => {
+          engine.audio.playClick();
+          engine.acceptContract(c.id, false);
+          engine.resumeFromOverlay();
+          toastFn(`CONTRACT ACCEPTED: ${c.title}`, false);
+        });
+        cGrid.appendChild(card);
+      }
+    }
+
+    const pillBox = body.querySelector('#perk-pills');
+    if (pillBox) {
+      for (const pid of rs.perkList) {
+        const p = PERK_POOL.find((x) => x.id === pid);
+        if (p) {
+          const el = document.createElement('span');
+          el.className = 'perk-pill';
+          el.textContent = p.name;
+          pillBox.appendChild(el);
+        }
+      }
+    }
+  } else if (activeTab === 'workshop') {
+    const ch = rs.chassis;
+    const st = ch.stats;
+    const curThrust = Math.round(st.thrust * rs.thrustMult);
+    const curFuel = Math.round(st.maxFuel + rs.bonusFuel);
+    const stockEff = Math.round(1600 / st.fuelBurn);
+    const curEff = Math.round(1600 / (st.fuelBurn * rs.burnMult));
+    const curHull = Math.round(st.maxHull + rs.bonusHull);
+    const curSafe = Math.round(st.safeSpeed + rs.safeSpeedBonus);
+    const stockLight = st.bonusLight || 0;
+    const curLight = (rs.lightLevel || 0) + (rs.perks.floodlight ? 1 : 0);
+
+    const statRows = [
+      { label: 'THRUST', stock: st.thrust, cur: curThrust, max: 270, fmt: (v) => `${v}` },
+      { label: 'MAX FUEL', stock: st.maxFuel, cur: curFuel, max: 290, fmt: (v) => `${v}` },
+      { label: 'EFFICIENCY', stock: stockEff, cur: curEff, max: 260, fmt: (v) => `${v}` },
+      { label: 'MAX HULL', stock: st.maxHull, cur: curHull, max: 300, fmt: (v) => `${v}` },
+      { label: 'SAFE LANDING', stock: st.safeSpeed, cur: curSafe, max: 115, fmt: (v) => `${v}` },
+      { label: 'FLOODLIGHT', stock: stockLight, cur: curLight, max: 6, fmt: (v) => `LV ${v}` }
+    ];
+
+    const renderDiffRow = (row) => {
+      const basePct = Math.max(0, Math.min(100, (row.stock / row.max) * 100));
+      const totalPct = Math.max(basePct, Math.min(100, (row.cur / row.max) * 100));
+      const gainPct = Math.max(0, totalPct - basePct);
+      const diff = row.cur - row.stock;
+      return `
+        <div class="stat-diff-row">
+          <div class="stat-diff-top">
+            <span class="stat-diff-label">${row.label}</span>
+            <span class="stat-diff-nums">
+              ${row.fmt(row.cur)}${diff > 0 ? `<span class="stat-diff-delta">(+${diff})</span>` : ''}
+            </span>
+          </div>
+          <div class="stat-diff-track">
+            ${basePct > 0 ? `<div class="stat-diff-base ${gainPct <= 0 ? 'solo' : ''}" style="width: ${basePct.toFixed(1)}%"></div>` : ''}
+            ${gainPct > 0 ? `<div class="stat-diff-gain" style="width: ${gainPct.toFixed(1)}%; ${basePct <= 0 ? 'border-radius: 999px;' : ''}"></div>` : ''}
+          </div>
+        </div>
+      `;
+    };
+
+    body.innerHTML = `
+      <div class="stats-card">
+        <div class="stats-card-head">
+          <div class="stats-card-title">
+            <canvas class="stats-preview-mini" id="workshop-lander-preview" width="112" height="72"></canvas>
+            <div>
+              <div>${ch.name}</div>
+              <div style="font-size: 10.5px; color: var(--text-dim); font-weight: 600;">STOCK VS UPGRADED TELEMETRY</div>
+            </div>
+          </div>
+          <div class="stats-legend">
+            <span><i class="legend-dot stock"></i>STOCK</span>
+            <span><i class="legend-dot gain"></i>UPGRADED</span>
+          </div>
+        </div>
+        <div class="stat-diff-grid">
+          ${statRows.map(renderDiffRow).join('')}
+        </div>
+      </div>
+
+      <div class="section-head">
+        <span>LANDER WORKSHOP UPGRADES</span>
+        <span style="color: var(--accent-amber)">${rs.credits} CR</span>
+      </div>
+      <div class="grid-cards" id="workshop-grid"></div>
+    `;
+
+    drawChassisPreview(body.querySelector('#workshop-lander-preview'), engine, ch.id, true);
+
+    const wGrid = body.querySelector('#workshop-grid');
+    for (const up of WORKSHOP_UPGRADES) {
+      const lvl = up.getLevel(rs);
+      const maxed = lvl >= up.maxLevel;
+      const cost = up.baseCost + lvl * up.stepCost;
+      const canAfford = rs.credits >= cost && !maxed;
+
       const card = document.createElement('div');
-      card.className = `card ${isActive ? 'selected' : ''}`;
+      card.className = `card ${!canAfford && !maxed ? 'locked' : ''}`;
       card.innerHTML = `
         <div class="card-header">
-          <span>${c.title}</span>
-          <span class="card-tag ${zoneClass}">${c.zoneTag}</span>
+          <span>${up.name}</span>
+          <span class="card-tag">LV ${lvl}/${up.maxLevel}</span>
         </div>
-        <div class="card-desc">${c.desc}</div>
+        <div class="card-desc">${up.desc}</div>
         <div class="card-footer">
-          <span class="card-tag ${riskClass}">${c.riskTag}</span>
-          <span style="color: var(--accent-amber)">+${Math.round(c.reward * rs.payoutMult)} CR ${isActive ? '✓' : ''}</span>
+          <span style="color: ${maxed ? 'var(--accent-green)' : 'var(--accent-amber)'}">${maxed ? 'MAXED' : `${cost} CR`}</span>
+          <span style="color: ${canAfford ? 'var(--accent-green)' : 'var(--text-dim)'}">${maxed ? '★' : 'UPGRADE'}</span>
         </div>
       `;
       card.addEventListener('click', () => {
-        engine.audio.playClick();
-        engine.acceptContract(c.id, false);
-        engine.resumeFromOverlay();
-        toastFn(`CONTRACT ACCEPTED: ${c.title}`, false);
+        if (maxed) return;
+        if (rs.credits < cost) {
+          toastFn(`NEED ${cost} CR FOR ${up.name}`, true);
+          return;
+        }
+        rs.credits -= cost;
+        up.buy(rs);
+        engine.syncLanderStats(up.id === 'fuel', up.id === 'hull' ? 25 : 0);
+        engine.audio.playUpgrade();
+        engine.saveRunAutoSave();
+        engine.cb.onHudUpdate(engine);
+        rerenderBase();
       });
-      cGrid.appendChild(card);
+      wGrid.appendChild(card);
     }
-  }
-
-  // Workshop upgrades grid
-  const wGrid = panel.querySelector('#workshop-grid');
-  for (const up of WORKSHOP_UPGRADES) {
-    const lvl = up.getLevel(rs);
-    const maxed = lvl >= up.maxLevel;
-    const cost = up.baseCost + lvl * up.stepCost;
-    const canAfford = rs.credits >= cost && !maxed;
-
-    const card = document.createElement('div');
-    card.className = `card ${!canAfford && !maxed ? 'locked' : ''}`;
-    card.innerHTML = `
-      <div class="card-header">
-        <span>${up.name}</span>
-        <span class="card-tag">LV ${lvl}/${up.maxLevel}</span>
+  } else {
+    // LANDER PURCHASE & HANGAR TAB
+    body.innerHTML = `
+      <div class="section-head">
+        <span>LANDER PURCHASE &amp; HANGAR</span>
+        <span style="color: var(--accent-cyan)">${rs.crystals} ◆ CRYSTALS</span>
       </div>
-      <div class="card-desc">${up.desc}</div>
-      <div class="card-footer">
-        <span style="color: ${maxed ? 'var(--accent-green)' : 'var(--accent-amber)'}">${maxed ? 'MAXED' : `${cost} CR`}</span>
-        <span style="color: ${canAfford ? 'var(--accent-green)' : 'var(--text-dim)'}">${maxed ? '★' : 'UPGRADE'}</span>
-      </div>
+      <div class="grid-cards" id="hangar-grid"></div>
     `;
-    card.addEventListener('click', () => {
-      if (maxed) return;
-      if (rs.credits < cost) {
-        toastFn(`NEED ${cost} CR FOR ${up.name}`, true);
-        return;
-      }
-      rs.credits -= cost;
-      up.buy(rs);
-      engine.syncLanderStats(up.id === 'fuel', up.id === 'hull' ? 25 : 0);
-      engine.audio.playUpgrade();
-      engine.cb.onHudUpdate(engine);
-      renderOverlay(panel.closest('#overlay-root'), 'base', engine, engine.meta, engine.cb.onSaveMeta, toastFn);
-    });
-    wGrid.appendChild(card);
-  }
 
-  // Active Perks display
-  const pillBox = panel.querySelector('#perk-pills');
-  if (pillBox) {
-    for (const pid of rs.perkList) {
-      const p = PERK_POOL.find((x) => x.id === pid);
-      if (p) {
-        const el = document.createElement('span');
-        el.className = 'perk-pill';
-        el.textContent = p.name;
-        pillBox.appendChild(el);
-      }
+    const hGrid = body.querySelector('#hangar-grid');
+    const ownedList = Array.isArray(rs.ownedChassis) ? rs.ownedChassis : [rs.chassisId];
+    for (const ch of CHASSIS_LIST) {
+      const owned = ownedList.includes(ch.id);
+      const equipped = rs.chassisId === ch.id;
+      const canAfford = rs.crystals >= ch.costCrystals;
+      const card = document.createElement('div');
+      card.className = `card ${equipped ? 'selected' : ''} ${!owned && !canAfford ? 'locked' : ''}`;
+      card.innerHTML = `
+        <div class="card-header">
+          <span>${ch.name}</span>
+          <span class="card-tag ${equipped ? 'surface' : owned ? 'cave' : ''}">${equipped ? 'EQUIPPED' : owned ? 'OWNED' : ch.tag}</span>
+        </div>
+        <div class="lander-preview-wrap">
+          <canvas class="lander-preview-canvas" width="176" height="112"></canvas>
+        </div>
+        <div class="card-desc">${ch.desc}</div>
+        <div class="card-footer">
+          <span>HP ${ch.stats.maxHull} · FUEL ${ch.stats.maxFuel}</span>
+          <span style="color: ${equipped ? 'var(--accent-green)' : 'var(--accent-cyan)'}">
+            ${equipped ? 'ACTIVE' : owned ? 'EQUIP' : `${ch.costCrystals} ◆ BUY`}
+          </span>
+        </div>
+      `;
+      drawChassisPreview(card.querySelector('.lander-preview-canvas'), engine, ch.id, equipped);
+
+      card.addEventListener('click', () => {
+        if (equipped) return;
+        const res = engine.buyOrEquipChassis(ch.id);
+        if (!res.ok) {
+          engine.audio.playClick();
+          toastFn(res.reason, true);
+          return;
+        }
+        toastFn(res.bought ? `PURCHASED & EQUIPPED ${res.name}!` : `EQUIPPED ${res.name}`, false);
+        rerenderBase();
+      });
+      hGrid.appendChild(card);
     }
   }
 
@@ -383,7 +499,7 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
   panel.innerHTML = `
     <div class="panel-scroll">
       <h2 class="panel-title">PAUSED</h2>
-      <div class="panel-subtitle">SECTOR ${engine.runStats.sector} · ${engine.runStats.credits} CR</div>
+      <div class="panel-subtitle">SECTOR ${engine.runStats.sector} · ${engine.runStats.credits} CR · ${engine.runStats.crystals} ◆</div>
 
       <div class="slider-row">
         <div class="slider-head">
@@ -478,7 +594,7 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
 
   panel.querySelector('#btn-abandon').addEventListener('click', () => {
     engine.audio.playClick();
-    engine.returnToTitle();
+    engine.abandonRunToTitle();
   });
 }
 
@@ -499,7 +615,7 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
       <div class="btn-row">
         <button class="px-btn px-btn-amber" id="dbg-next-sec">NEXT SECTOR (${rs.sector + 1})</button>
         <button class="px-btn px-btn-secondary" id="dbg-draft">PERK DRAFT</button>
-        <button class="px-btn px-btn-secondary" id="dbg-currency">+500 CR / +20★</button>
+        <button class="px-btn px-btn-secondary" id="dbg-currency">+500 CR / +20 ◆</button>
         <button class="px-btn px-btn-secondary" id="dbg-refill">REFILL 100%</button>
       </div>
 
@@ -548,7 +664,7 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
 
   panel.querySelector('#dbg-currency').addEventListener('click', () => {
     engine.debugAddCurrency();
-    toastFn?.('ADDED +500 CR & +20★ CORES', false);
+    toastFn?.('ADDED +500 CR & +20 ◆ CRYSTALS', false);
     refresh();
   });
 
@@ -605,8 +721,11 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
   });
 }
 
-function buildGameOverPanel(panel, engine, meta) {
+function buildGameOverPanel(panel, engine) {
   const rs = engine.runStats;
+  const reviveCost = engine.getReviveCost();
+  const canRevive = rs.crystals >= reviveCost;
+
   panel.innerHTML = `
     <h2 class="panel-title" style="color: var(--accent-coral)">LANDER LOST</h2>
     <div class="panel-subtitle">${rs.lastRunReason || 'MISSION FAILED'}</div>
@@ -614,23 +733,36 @@ function buildGameOverPanel(panel, engine, meta) {
     <div class="stat-row">
       <div class="stat-chip">SECTOR REACHED: <strong>${rs.sector}</strong></div>
       <div class="stat-chip">DELIVERIES: <strong>${rs.deliveriesCompleted}</strong></div>
-      <div class="stat-chip">CRYSTALS: <strong>${rs.crystalsCollected}</strong></div>
-      <div class="stat-chip" style="border-color: var(--accent-amber)">STAR CORES EARNED: <strong style="color: var(--accent-amber)">+${rs.coresEarned || 1}★</strong></div>
+      <div class="stat-chip" style="border-color: var(--accent-cyan)">CRYSTALS: <strong style="color: var(--accent-cyan)">${rs.crystals} ◆</strong></div>
     </div>
 
     <div class="btn-row">
-      <button class="px-btn" id="btn-retry">LAUNCH NEW RUN</button>
-      <button class="px-btn px-btn-secondary" id="btn-hangar">CHASSIS HANGAR (${meta.starCores}★)</button>
+      <button class="px-btn px-btn-amber" id="btn-revive" ${canRevive ? '' : 'disabled'}>
+        ${canRevive ? `CONTINUE RUN (REVIVE: ${reviveCost} ◆)` : `REVIVE NEEDS ${reviveCost} ◆ (HAVE ${rs.crystals} ◆)`}
+      </button>
+    </div>
+
+    <div class="btn-row">
+      <button class="px-btn" id="btn-retry">NEW RUN (MK-1)</button>
+      <button class="px-btn px-btn-secondary" id="btn-title">TITLE SCREEN</button>
     </div>
   `;
 
+  const btnRevive = panel.querySelector('#btn-revive');
+  if (btnRevive && canRevive) {
+    btnRevive.addEventListener('click', () => {
+      engine.audio.playClick();
+      engine.reviveWithCrystals();
+    });
+  }
+
   panel.querySelector('#btn-retry').addEventListener('click', () => {
     engine.audio.playClick();
-    engine.startNewRun(meta.selectedChassis);
+    engine.startNewRun();
   });
 
-  panel.querySelector('#btn-hangar').addEventListener('click', () => {
+  panel.querySelector('#btn-title').addEventListener('click', () => {
     engine.audio.playClick();
-    engine.returnToTitle();
+    engine.abandonRunToTitle();
   });
 }

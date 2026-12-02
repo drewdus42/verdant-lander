@@ -53,6 +53,7 @@ export function generateSector(sectorNum, seedInput) {
 
   const idx = (x, y) => y * cols + x;
   const inBounds = (x, y) => x >= 0 && x < cols && y >= 0 && y < rows;
+  // Generation-time tile lookup (keeps caves & BFS strictly inside the island bounds)
   const get = (x, y) => (inBounds(x, y) ? tiles[idx(x, y)] : TILE.CAVE_ROCK);
   const set = (x, y, val) => {
     if (inBounds(x, y)) tiles[idx(x, y)] = val;
@@ -282,43 +283,13 @@ export function generateSector(sectorNum, seedInput) {
     carveTunnel(deepLeft.x, deepLeft.y, deepRight.x, deepRight.y, 5.2, 4.6);
   }
 
-  // 3. Stylize Cave Floors & Crystal Walls (strictly inboard from ocean seabed!)
+  // 3. Stylize Cave Floors cleanly (no blocky crystal squares on cave walls!)
   for (let x = 24; x < cols - 24; x++) {
     for (let y = 55; y < rows - 2; y++) {
       if (get(x, y) === TILE.CAVE_ROCK) {
-        // If directly below cave AIR -> earthen grassy cave floor!
         if (get(x, y - 1) === TILE.AIR || get(x, y - 2) === TILE.AIR) {
           set(x, y, TILE.CAVE_FLOOR);
-        } else if (
-          // Exposed vertical crystal wall edges or ceiling
-          get(x - 1, y) === TILE.AIR ||
-          get(x + 1, y) === TILE.AIR ||
-          get(x, y + 1) === TILE.AIR
-        ) {
-          if (rand() < 0.58) {
-            set(x, y, TILE.CAVE_CRYSTAL);
-          }
         }
-      }
-    }
-  }
-
-  // Add scenic mossy crystal pillars inside spacious chambers (off-center so flight lanes stay open)
-  const pillars = [];
-  for (const ch of chambers) {
-    if (rand() < 0.75) {
-      const side = rand() < 0.5 ? -1 : 1;
-      const px = Math.round(ch.x + side * (ch.rx * 0.62));
-      // Find cave floor at px
-      let fy = ch.y;
-      while (fy < rows - 4 && get(px, fy) === TILE.AIR) fy++;
-      const pillarH = Math.floor(4 + rand() * 5);
-      if (fy - pillarH > ch.y - ch.ry + 6) {
-        for (let py = fy - pillarH; py < fy; py++) {
-          set(px, py, TILE.CAVE_CRYSTAL);
-          set(px + 1, py, TILE.CAVE_CRYSTAL);
-        }
-        pillars.push({ x: px, topY: fy - pillarH, bottomY: fy });
       }
     }
   }
@@ -579,18 +550,19 @@ export function generateSector(sectorNum, seedInput) {
             props.push({ type: 'crystal_cluster', x: x * TILE_SIZE, y: (y + 1) * TILE_SIZE });
           }
         }
-        // Cave ceiling stalactite (only if plenty of vertical air below so it looks awesome without unfair traps)
+        // Cave ceiling stalactite (doubled density, 50/50 electric cyan & hot magenta — lethal on contact!)
         if (
-          (get(x, y - 1) === TILE.CAVE_ROCK || get(x, y - 1) === TILE.CAVE_CRYSTAL) &&
+          get(x, y - 1) === TILE.CAVE_ROCK &&
           get(x, y + 1) === TILE.AIR &&
           get(x, y + 2) === TILE.AIR &&
           get(x, y + 3) === TILE.AIR &&
           get(x, y + 4) === TILE.AIR &&
           get(x, y + 5) === TILE.AIR
         ) {
-          if (rand() < 0.11) {
+          if (rand() < 0.50) {
             props.push({
-              type: rand() < 0.4 ? 'stalactite_lg' : 'stalactite_sm',
+              type: rand() < 0.45 ? 'stalactite_lg' : 'stalactite_sm',
+              colorVariant: rand() < 0.5 ? 'cyan' : 'magenta',
               x: x * TILE_SIZE,
               y: y * TILE_SIZE
             });
@@ -614,10 +586,10 @@ export function generateSector(sectorNum, seedInput) {
     }
   }
 
-  // Collectible Moon Crystals tucked in cave alcoves & high surface cliffs
+  // Collectible Moon Crystals tucked in cave alcoves & high surface cliffs (generous count for ship unlocks & revives!)
   let crystalId = 0;
   for (const ch of chambers) {
-    const count = 2 + (sectorNum > 1 ? 1 : 0);
+    const count = 3 + (sectorNum > 1 ? 1 : 0);
     for (let i = 0; i < count; i++) {
       const cx = Math.round(ch.x + (rand() - 0.5) * ch.rx * 1.4);
       const cy = Math.round(ch.y + (rand() - 0.5) * ch.ry * 1.0);
@@ -626,15 +598,15 @@ export function generateSector(sectorNum, seedInput) {
           id: crystalId++,
           x: cx * TILE_SIZE + 4,
           y: cy * TILE_SIZE + 4,
-          value: 25 + sectorNum * 10,
+          amount: 1,
           collected: false,
           bobPhase: rand() * Math.PI * 2
         });
       }
     }
   }
-  // A few surface sky-crystals above high ridges
-  for (let i = 0; i < 4; i++) {
+  // Surface sky-crystals above ridges & beaches
+  for (let i = 0; i < 6; i++) {
     const cx = Math.floor(18 + rand() * (cols - 36));
     if (Math.abs(cx - baseX) < 14) continue;
     const cy = Math.max(12, surfaceY[cx] - Math.floor(4 + rand() * 6));
@@ -643,7 +615,7 @@ export function generateSector(sectorNum, seedInput) {
         id: crystalId++,
         x: cx * TILE_SIZE + 4,
         y: cy * TILE_SIZE + 4,
-        value: 20 + sectorNum * 8,
+        amount: 1,
         collected: false,
         bobPhase: rand() * Math.PI * 2
       });
@@ -683,6 +655,23 @@ export function generateSector(sectorNum, seedInput) {
   // Gentle surface breeze that intensifies slightly in later sectors
   const surfaceWind = (rand() < 0.5 ? -1 : 1) * (4 + Math.min(18, (sectorNum - 1) * 4) * rand());
 
+  // Runtime tile lookup: infinite open sky/space above (y < 0) AND infinite ocean/seabed to the left & right!
+  const leftOuterBed = surfaceY[0] || 63;
+  const rightOuterBed = surfaceY[cols - 1] || 63;
+  const getTile = (x, y) => {
+    if (y < 0) return TILE.AIR;
+    if (y >= rows) return TILE.CAVE_ROCK;
+    if (x < 0) {
+      if (y < leftOuterBed) return TILE.AIR;
+      return y < leftOuterBed + 7 ? TILE.BEACH : TILE.CAVE_ROCK;
+    }
+    if (x >= cols) {
+      if (y < rightOuterBed) return TILE.AIR;
+      return y < rightOuterBed + 7 ? TILE.BEACH : TILE.CAVE_ROCK;
+    }
+    return tiles[idx(x, y)];
+  };
+
   return {
     sectorNum,
     seed,
@@ -701,6 +690,6 @@ export function generateSector(sectorNum, seedInput) {
     shafts,
     chambers,
     surfaceWind,
-    getTile: get
+    getTile
   };
 }

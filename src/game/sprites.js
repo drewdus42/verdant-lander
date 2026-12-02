@@ -786,8 +786,8 @@ function drawProp(ctx, p, time) {
   } else if (p.type === 'stalactite_sm' || p.type === 'stalactite_lg') {
     const w = p.type === 'stalactite_lg' ? 5.8 : 3.8;
     const h = p.type === 'stalactite_lg' ? 18 : 11;
-    const isPink = p.x % 16 === 0;
-    ctx.fillStyle = isPink ? '#8a1c8a' : '#1b5d9e';
+    const isPink = p.colorVariant ? p.colorVariant === 'magenta' : ((p.x / 8) % 2 === 0);
+    ctx.fillStyle = isPink ? '#8a1c8a' : '#0f5c8a';
     ctx.beginPath();
     ctx.moveTo(-w, -1);
     ctx.lineTo(w, -1);
@@ -795,10 +795,8 @@ function drawProp(ctx, p, time) {
     ctx.closePath();
     ctx.fill();
 
-    const g = ctx.createLinearGradient(-w, 0, 0, h);
-    g.addColorStop(0, isPink ? '#ff9ce6' : '#a8fbff');
-    g.addColorStop(1, isPink ? '#ff2e97' : '#00d9ff');
-    ctx.fillStyle = g;
+    // Crisp flat faceted neon highlight (zero per-stalactite gradient allocation for fast Firefox rendering)
+    ctx.fillStyle = isPink ? '#ff42a8' : '#00e6ff';
     ctx.beginPath();
     ctx.moveTo(-w, -1);
     ctx.lineTo(0, -1);
@@ -806,9 +804,12 @@ function drawProp(ctx, p, time) {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#00e6aa';
+    ctx.fillStyle = isPink ? '#ffb8ec' : '#d6ffff';
     ctx.beginPath();
-    ctx.ellipse(0, -0.5, w * 0.95, 2.0, 0, 0, Math.PI * 2);
+    ctx.moveTo(-w * 0.72, -1);
+    ctx.lineTo(-w * 0.18, -1);
+    ctx.lineTo(0, h * 0.55);
+    ctx.closePath();
     ctx.fill();
   }
 
@@ -874,13 +875,16 @@ function drawBeacon(ctx, x, y, glowCol, lit) {
   roundRect(ctx, -2.2, -1.6, 4.4, 1.8, 0.5);
   ctx.fill();
   if (lit) {
-    const g = ctx.createRadialGradient(0, -7.6, 0.4, 0, -7.6, 7.5);
-    g.addColorStop(0, glowCol);
-    g.addColorStop(1, 'rgba(255, 46, 151, 0)');
-    ctx.fillStyle = g;
+    ctx.fillStyle = glowCol;
+    ctx.globalAlpha = 0.22;
     ctx.beginPath();
-    ctx.arc(0, -7.6, 7.5, 0, Math.PI * 2);
+    ctx.arc(0, -7.6, 6.8, 0, Math.PI * 2);
     ctx.fill();
+    ctx.globalAlpha = 0.42;
+    ctx.beginPath();
+    ctx.arc(0, -7.6, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
   }
   ctx.fillStyle = lit ? glowCol : '#2c174a';
   ctx.beginPath();
@@ -933,13 +937,14 @@ function drawCollectibleCrystal(ctx, x, y, time, phase) {
   ctx.save();
   ctx.translate(x, y + bob);
 
-  const g = ctx.createRadialGradient(0, 0, 1, 0, 0, 12 * pulse);
-  g.addColorStop(0, 'rgba(0, 245, 255, 0.65)');
-  g.addColorStop(0.55, 'rgba(255, 46, 151, 0.25)');
-  g.addColorStop(1, 'rgba(255, 46, 151, 0)');
-  ctx.fillStyle = g;
+  // Fast concentric neon crystal halo (zero per-crystal radial gradient allocation!)
+  ctx.fillStyle = 'rgba(255, 46, 151, 0.16)';
   ctx.beginPath();
-  ctx.arc(0, 0, 12 * pulse, 0, Math.PI * 2);
+  ctx.arc(0, 0, 11.5 * pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(0, 245, 255, 0.28)';
+  ctx.beginPath();
+  ctx.arc(0, 0, 7.2 * pulse, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = '#ff2e97';

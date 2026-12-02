@@ -15,8 +15,8 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png" />
-  <script type="module" crossorigin src="./assets/index-BwnnyHQ_.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CCKTM9FL.css">
+  <script type="module" crossorigin src="./assets/index-CN6mqNU9.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CzGZ2P2e.css">
 </head>
 <body>
   <div id="app">
@@ -27,10 +27,11 @@
         <button id="btn-pause" class="px-btn px-btn-icon" aria-label="Pause" title="Pause">II</button>
         <div class="hud-pill" id="hud-sector">SEC 1</div>
         <div class="hud-pill hud-credits" id="hud-credits">0 CR</div>
+        <div class="hud-pill hud-crystals" id="hud-crystals">0 ◆</div>
       </div>
       <div class="hud-group hud-right">
         <div class="hud-pill hud-quota" id="hud-quota">0/2</div>
-        <button id="btn-refocus" class="px-btn px-btn-icon px-btn-refocus" aria-label="Refocus on lander" title="Refocus on lander (C)">◎ LANDER</button>
+        <button id="btn-refocus" class="px-btn px-btn-icon px-btn-refocus" aria-label="Refocus on lander" title="Refocus on lander (C)">◎<span class="refocus-label"> LANDER</span></button>
         <button id="btn-contracts" class="px-btn px-btn-small hidden" title="Contracts & Hangar">BASE</button>
       </div>
     </div>
@@ -38,15 +39,23 @@
     <div id="hud-mission-banner" class="mission-banner hidden"></div>
     <div id="hud-toast" class="toast hidden"></div>
 
-    <!-- Onscreen Thruster Touch Controls (Adaptable for Portrait, Landscape, & Foldables) -->
+    <!-- Onscreen Thruster Touch Controls (Icon-only Thruster Nozzles) -->
     <div id="touch-controls" class="touch-controls hidden">
       <button id="btn-thrust-left" class="thruster-btn thruster-left" type="button" aria-label="Left Thruster">
-        <span class="thruster-arrow">◀</span>
-        <span class="thruster-label">L THRUST</span>
+        <svg class="thruster-icon" viewBox="0 0 48 48" aria-hidden="true">
+          <path class="thruster-bell" d="M18 8h12l3 10 4 6H11l4-6 3-10z"/>
+          <rect class="thruster-collar" x="15" y="14" width="18" height="3.5" rx="1.5"/>
+          <path class="thruster-flame-outer" d="M15 26c0 9 5.5 14 9 18 3.5-4 9-9 9-18H15z"/>
+          <path class="thruster-flame-core" d="M20 26c0 5.5 2.5 9 4 11.5 1.5-2.5 4-6 4-11.5h-8z"/>
+        </svg>
       </button>
       <button id="btn-thrust-right" class="thruster-btn thruster-right" type="button" aria-label="Right Thruster">
-        <span class="thruster-arrow">▶</span>
-        <span class="thruster-label">R THRUST</span>
+        <svg class="thruster-icon" viewBox="0 0 48 48" aria-hidden="true">
+          <path class="thruster-bell" d="M18 8h12l3 10 4 6H11l4-6 3-10z"/>
+          <rect class="thruster-collar" x="15" y="14" width="18" height="3.5" rx="1.5"/>
+          <path class="thruster-flame-outer" d="M15 26c0 9 5.5 14 9 18 3.5-4 9-9 9-18H15z"/>
+          <path class="thruster-flame-core" d="M20 26c0 5.5 2.5 9 4 11.5 1.5-2.5 4-6 4-11.5h-8z"/>
+        </svg>
       </button>
     </div>
 

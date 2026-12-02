@@ -1,17 +1,18 @@
-// Roguelike Lander Chassis, Perks, Hangar Workshop Upgrades & Persistent Meta-Save
+// Roguelike Lander Chassis, Perks, Hangar Workshop Upgrades, Meta-Save & Auto-Save
 
-const SAVE_KEY = 'verdant_lander_meta_v1';
+const META_KEY = 'verdant_lander_meta_v2';
+const AUTOSAVE_KEY = 'verdant_lander_autosave_v1';
 
 export const CHASSIS_LIST = [
   {
     id: 'sparrow',
     name: 'MK-1 SPARROW',
-    tag: 'BALANCED',
+    tag: 'STARTER',
     desc: 'Agile all-rounder with steady dual thrusters and forgiving landing struts.',
-    costCores: 0,
+    costCrystals: 0,
     stats: {
       thrust: 146,
-      maxFuel: 110,
+      maxFuel: 100,
       fuelBurn: 15.5,
       maxHull: 100,
       safeSpeed: 54,
@@ -25,7 +26,7 @@ export const CHASSIS_LIST = [
     name: 'MK-2 CRYSTAL DART',
     tag: 'CAVE RACER',
     desc: 'Ultra-nimble delta-wing cave specialist with thrifty burn and built-in floodlight.',
-    costCores: 4,
+    costCrystals: 20,
     stats: {
       thrust: 162,
       maxFuel: 100,
@@ -43,7 +44,7 @@ export const CHASSIS_LIST = [
     name: 'MK-3 NEON MANTIS',
     tag: 'ACROBAT',
     desc: 'Twin-boom gull-wing lander with long shock struts and ultra-forgiving touchdown tolerance.',
-    costCores: 6,
+    costCrystals: 40,
     stats: {
       thrust: 154,
       maxFuel: 118,
@@ -61,7 +62,7 @@ export const CHASSIS_LIST = [
     name: 'MK-4 SOLAR SAUCER',
     tag: 'CRUISER',
     desc: 'Retro-synth flying saucer with ultra-thrifty thrusters, magnetic scoop, and silk-smooth gyro.',
-    costCores: 8,
+    costCrystals: 80,
     stats: {
       thrust: 152,
       maxFuel: 135,
@@ -79,8 +80,8 @@ export const CHASSIS_LIST = [
     id: 'crab',
     name: 'MK-5 ORBITAL CRAB',
     tag: 'MINING RIG',
-    desc: 'Heavy grapple-claw cavern hauler with massive hull, built-in floodlight, and +25% crystal pay.',
-    costCores: 12,
+    desc: 'Heavy grapple-claw cavern hauler with massive hull, built-in floodlight, and bonus crystal yields.',
+    costCrystals: 160,
     stats: {
       thrust: 166,
       maxFuel: 150,
@@ -91,15 +92,15 @@ export const CHASSIS_LIST = [
       turnRate: 2.45,
       cargoMassFactor: 0.35,
       bonusLight: 1,
-      bonusCrystalMult: 1.25
+      bonusCrystalChance: 0.45
     }
   },
   {
     id: 'valkyrie',
     name: 'MK-6 VALKYRIE RING',
     tag: 'PROTOTYPE',
-    desc: 'Halo-ring prestige courier with high thrust, dual-tier floodlight, crystal radar, and +20% pay.',
-    costCores: 16,
+    desc: 'Halo-ring prestige courier with high thrust, dual-tier floodlight, crystal radar, and +20% CR pay.',
+    costCrystals: 320,
     stats: {
       thrust: 176,
       maxFuel: 145,
@@ -142,7 +143,7 @@ export const PERK_POOL = [
     id: 'gyro_core',
     name: 'GYRO STABILIZER',
     tag: 'CONTROL',
-    desc: 'Faster self-leveling and crisper bank steering in narrow caves.',
+    desc: 'Crisper rotation control in narrow caves.',
     apply: (run) => { run.gyroBonus += 0.45; }
   },
   {
@@ -155,9 +156,9 @@ export const PERK_POOL = [
   {
     id: 'mag_scoop',
     name: 'MAGNETIC SCOOP',
-    tag: 'LOOT',
-    desc: 'Pulls Moon Crystals from 2.5x further away and +35% crystal value.',
-    apply: (run) => { run.scoopRadius += 30; run.crystalMult *= 1.35; }
+    tag: 'CRYSTALS',
+    desc: 'Pulls crystals from 2.5x further away and +50% chance for bonus +1◆ crystal.',
+    apply: (run) => { run.scoopRadius += 30; run.bonusCrystalChance += 0.5; }
   },
   {
     id: 'shock_bay',
@@ -268,21 +269,12 @@ export const WORKSHOP_UPGRADES = [
 
 export function loadMetaSave() {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    const raw = localStorage.getItem(META_KEY) || localStorage.getItem('verdant_lander_meta_v1');
     if (raw) {
       const parsed = JSON.parse(raw);
-      const validIds = new Set(CHASSIS_LIST.map((c) => c.id));
-      const unlocked = Array.isArray(parsed.unlockedChassis)
-        ? parsed.unlockedChassis.filter((id) => validIds.has(id))
-        : ['sparrow'];
-      if (!unlocked.includes('sparrow')) unlocked.unshift('sparrow');
-      const selected = validIds.has(parsed.selectedChassis) ? parsed.selectedChassis : 'sparrow';
       return {
-        starCores: parsed.starCores || 0,
         bestSector: parsed.bestSector || 1,
         totalDeliveries: parsed.totalDeliveries || 0,
-        unlockedChassis: unlocked,
-        selectedChassis: selected,
         settings: {
           muted: Boolean(parsed.settings?.muted),
           musicVol: typeof parsed.settings?.musicVol === 'number'
@@ -298,11 +290,8 @@ export function loadMetaSave() {
     // ignore storage errors
   }
   return {
-    starCores: 0,
     bestSector: 1,
     totalDeliveries: 0,
-    unlockedChassis: ['sparrow'],
-    selectedChassis: 'sparrow',
     settings: {
       muted: false,
       musicVol: 0.75,
@@ -313,22 +302,59 @@ export function loadMetaSave() {
 
 export function saveMeta(meta) {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(meta));
+    localStorage.setItem(META_KEY, JSON.stringify(meta));
   } catch {
     // ignore storage errors
   }
 }
 
-export function createInitialRunStats(chassisId) {
-  const ch = CHASSIS_LIST.find((c) => c.id === chassisId) || CHASSIS_LIST[0];
+export function loadAutoSave() {
+  try {
+    const raw = localStorage.getItem(AUTOSAVE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || !data.runStats || !data.worldSeed || !data.lander) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export function writeAutoSave(snapshot) {
+  try {
+    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAutoSave() {
+  try {
+    localStorage.removeItem(AUTOSAVE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function computeReviveCost(sectorNum, revivesUsed = 0) {
+  // Scales up cleanly with sector depth (+2◆ per sector, +2◆ per prior revive in run)
+  return 2 * Math.max(1, sectorNum) + revivesUsed * 2;
+}
+
+export function createInitialRunStats() {
+  // Every new run always starts with the MK-1 SPARROW!
+  const ch = CHASSIS_LIST[0];
   return {
     chassisId: ch.id,
     chassis: ch,
+    ownedChassis: [ch.id],
     sector: 1,
     credits: 40,
+    crystals: 0,
     totalEarned: 40,
     deliveriesCompleted: 0,
     crystalsCollected: 0,
+    revivesUsed: 0,
     sectorDeliveries: 0,
     sectorQuota: 2,
     thrustMult: 1.0,
@@ -337,13 +363,13 @@ export function createInitialRunStats(chassisId) {
     bonusHull: 0,
     safeSpeedBonus: 0,
     damageMult: 1.0,
-    gyroBonus: ch.stats.bonusGyro || 0,
-    scoopRadius: 16 + (ch.stats.bonusScoop || 0),
-    crystalMult: ch.stats.bonusCrystalMult || 1.0,
+    gyroBonus: 0,
+    scoopRadius: 16,
+    bonusCrystalChance: 0,
     cargoMassMult: ch.stats.cargoMassFactor,
-    payoutMult: ch.stats.bonusPayoutMult || 1.0,
+    payoutMult: 1.0,
     lightLevel: ch.stats.bonusLight || 0,
-    perks: ch.stats.bonusRadar ? { radar: true } : {},
+    perks: {},
     perkList: [],
     upgrades: {
       thrust: 0,
@@ -358,7 +384,6 @@ export function createInitialRunStats(chassisId) {
 
 export function rollPerkChoices(runStats, count = 3) {
   const available = PERK_POOL.filter((p) => {
-    // Unique perks not picked twice
     if (['floodlight', 'shock_bay', 'spore_sails', 'eco_burn'].includes(p.id) && runStats.perkList.includes(p.id)) {
       return false;
     }

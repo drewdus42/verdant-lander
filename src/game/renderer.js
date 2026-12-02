@@ -6,9 +6,9 @@ import { PALETTE, TILE } from './palette.js';
 import { TILE_SIZE } from './worldGen.js';
 
 function hash2d(x, y) {
-  let n = (x * 374761393 + y * 668265263) ^ 0x5bf03635;
-  n = (n ^ (n >> 13)) * 1274126177;
-  return ((n ^ (n >> 16)) >>> 0) / 4294967296;
+  let n = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263)) ^ 0x5bf03635;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
 export class PixelRenderer {
@@ -37,7 +37,7 @@ export class PixelRenderer {
   resize() {
     this.cssW = Math.max(240, window.innerWidth);
     this.cssH = Math.max(240, window.innerHeight);
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2.0);
 
     this.canvas.width = Math.floor(this.cssW * this.dpr);
     this.canvas.height = Math.floor(this.cssH * this.dpr);
@@ -71,20 +71,46 @@ export class PixelRenderer {
     this.lctx.imageSmoothingEnabled = true;
   }
 
-  // Precompute lightweight row runs & exposed edge tile lists so terrain renders LIVE in pure native-DPI vector at 60 FPS!
+  // Precompute merged horizontal vector runs, cap runs, edge highlights & cached gradients
+  // so terrain renders LIVE in pure native-DPI vector at 60 FPS on both Chrome AND Firefox!
   bakeWorldTerrain(world) {
     const { cols, rows, getTile } = world;
     const S = TILE_SIZE;
     const seaTile = Math.round(world.seaLevelPx / S);
+    const ctx = this.ctx;
 
-    // 1. Horizontal run-length merged solid spans per row (drastically reduces draw calls while staying 100% vector!)
+    // 1. Horizontal run-length merged solid spans + merged exposed cap runs per row
     const rowRuns = new Array(rows);
-    const exposedEdges = [];
+    const turfCaps = [];
+    const beachCaps = [];
+    const beachSubCaps = [];
+    const mossCaps = [];
+    const wallLeftSurf = [];
+    const wallRightSurf = [];
+    const wallLeftCave = [];
+    const wallRightCave = [];
+    const caveCeilRuns = [];
 
     for (let ty = 0; ty < rows; ty++) {
       const runs = [];
       let runType = 0;
       let runStart = 0;
+
+      // Track contiguous horizontal top caps & cave ceiling runs on this row
+      let capKind = 0; // 1=turf, 2=beach, 3=beachSub, 4=moss
+      let capStart = 0;
+      let ceilOn = false;
+      let ceilStart = 0;
+
+      const flushCap = (tx) => {
+        if (!capKind) return;
+        const rec = { x: capStart * S, y: ty * S, w: (tx - capStart) * S };
+        if (capKind === 1) turfCaps.push(rec);
+        else if (capKind === 2) beachCaps.push(rec);
+        else if (capKind === 3) beachSubCaps.push(rec);
+        else if (capKind === 4) mossCaps.push(rec);
+        capKind = 0;
+      };
 
       for (let tx = 0; tx <= cols; tx++) {
         const raw = tx < cols ? getTile(tx, ty) : TILE.AIR;
@@ -98,65 +124,67 @@ export class PixelRenderer {
           runStart = tx;
         }
 
+        let nextCap = 0;
+        let nextCeil = false;
+
         if (tx < cols && raw !== TILE.AIR && raw !== TILE.PAD) {
-          const above = getTile(tx, ty - 1);
-          const below = getTile(tx, ty + 1);
-          const left = getTile(tx - 1, ty);
-          const right = getTile(tx + 1, ty);
-          const isExposed =
-            raw === TILE.CAVE_CRYSTAL ||
-            above === TILE.AIR ||
-            below === TILE.AIR ||
-            left === TILE.AIR ||
-            right === TILE.AIR;
-          if (isExposed) {
-            exposedEdges.push({
-              tx,
-              ty,
-              px: tx * S,
-              py: ty * S,
-              t: raw,
-              aboveAir: above === TILE.AIR,
-              belowAir: below === TILE.AIR,
-              leftAir: left === TILE.AIR,
-              rightAir: right === TILE.AIR,
-              underwater: ty >= seaTile,
-              h: hash2d(tx, ty)
-            });
+          const aboveAir = getTile(tx, ty - 1) === TILE.AIR;
+          const belowAir = getTile(tx, ty + 1) === TILE.AIR;
+          const leftAir = getTile(tx - 1, ty) === TILE.AIR;
+          const rightAir = getTile(tx + 1, ty) === TILE.AIR;
+
+          if (aboveAir) {
+            if (raw === TILE.SURFACE_ROCK) nextCap = 1;
+            else if (raw === TILE.BEACH) nextCap = ty >= seaTile ? 3 : 2;
+            else if (raw === TILE.CAVE_FLOOR) nextCap = 4;
           }
+          if (raw === TILE.CAVE_ROCK && belowAir) {
+            nextCeil = true;
+          }
+          if (raw === TILE.SURFACE_ROCK) {
+            if (leftAir) wallLeftSurf.push({ x: tx * S, y: ty * S });
+            if (rightAir) wallRightSurf.push({ x: tx * S + S - 1.8, y: ty * S });
+          } else if (raw === TILE.CAVE_ROCK) {
+            if (leftAir) wallLeftCave.push({ x: tx * S, y: ty * S });
+            if (rightAir) wallRightCave.push({ x: tx * S + S - 1.2, y: ty * S });
+          }
+        }
+
+        if (nextCap !== capKind) {
+          flushCap(tx);
+          capKind = nextCap;
+          capStart = tx;
+        }
+        if (nextCeil !== ceilOn) {
+          if (ceilOn) {
+            caveCeilRuns.push({ x: ceilStart * S, y: ty * S + S - 1.2, w: (tx - ceilStart) * S });
+          }
+          ceilOn = nextCeil;
+          ceilStart = tx;
         }
       }
       rowRuns[ty] = runs;
     }
 
-    // 2. Precompute cave rock geometric facets once per sector
-    const facets = [];
-    const facetCount = Math.round(130 * (cols / 192) * (rows / 124));
-    for (let i = 0; i < facetCount; i++) {
-      facets.push({
-        fx: hash2d(i, 11) * world.widthPx,
-        fy: (56 + hash2d(i, 23) * (rows - 56)) * S,
-        fw: 22 + hash2d(i, 37) * 44,
-        fh: 14 + hash2d(i, 41) * 32,
-        alt: i % 2 === 0
-      });
+    // 2. Precompute vertical rock grid segments every 3 columns (zero clip path needed!)
+    const vertGridSegs = [];
+    for (let tx = 0; tx < cols; tx += 3) {
+      let inSolid = false;
+      let segStart = 0;
+      for (let ty = 24; ty <= rows; ty++) {
+        const raw = ty < rows ? getTile(tx, ty) : TILE.AIR;
+        const isRock = raw !== TILE.AIR && raw !== TILE.PAD && raw !== TILE.BEACH;
+        if (isRock !== inSolid) {
+          if (inSolid) {
+            vertGridSegs.push({ x: tx * S, y0: segStart * S, y1: ty * S });
+          }
+          inSolid = isRock;
+          segStart = ty;
+        }
+      }
     }
 
-    this.terrainCache = { rowRuns, exposedEdges, facets, cols, rows };
-  }
-
-  // Render visible terrain LIVE in native high-DPI vector — razor-sharp at EVERY zoom level!
-  drawVectorTerrain(ctx, world, camX, camY, viewW, viewH) {
-    const cache = this.terrainCache;
-    if (!cache) return;
-    const S = TILE_SIZE;
-    const { cols, rows, rowRuns, exposedEdges, facets } = cache;
-
-    const minTy = Math.max(0, Math.floor(camY / S) - 1);
-    const maxTy = Math.min(rows - 1, Math.ceil((camY + viewH) / S) + 1);
-    const minX = camX - 16;
-    const maxX = camX + viewW + 16;
-
+    // 3. Cache world-space terrain gradients ONCE per sector (zero per-frame gradient allocations!)
     const surfGrad = ctx.createLinearGradient(0, 20 * S, 0, 68 * S);
     surfGrad.addColorStop(0, '#3b1763');
     surfGrad.addColorStop(0.42, '#240d45');
@@ -177,9 +205,59 @@ export class PixelRenderer {
     beachGrad.addColorStop(0.5, '#cc7678');
     beachGrad.addColorStop(1, '#58255c');
 
-    // 1. Solid rock horizontal runs + build clip path for interior synthwave strata/grid
-    ctx.save();
-    const solidPath = new Path2D();
+    this.terrainCache = {
+      rowRuns,
+      turfCaps,
+      beachCaps,
+      beachSubCaps,
+      mossCaps,
+      wallLeftSurf,
+      wallRightSurf,
+      wallLeftCave,
+      wallRightCave,
+      caveCeilRuns,
+      vertGridSegs,
+      surfGrad,
+      caveGrad,
+      floorGrad,
+      beachGrad,
+      cols,
+      rows
+    };
+  }
+
+  // Render visible terrain LIVE in native high-DPI vector — razor-sharp at EVERY zoom & buttery smooth in Firefox!
+  drawVectorTerrain(ctx, world, camX, camY, viewW, viewH) {
+    const cache = this.terrainCache;
+    if (!cache) return;
+    const S = TILE_SIZE;
+    const {
+      rows,
+      rowRuns,
+      turfCaps,
+      beachCaps,
+      beachSubCaps,
+      mossCaps,
+      wallLeftSurf,
+      wallRightSurf,
+      wallLeftCave,
+      wallRightCave,
+      caveCeilRuns,
+      vertGridSegs,
+      surfGrad,
+      caveGrad,
+      floorGrad,
+      beachGrad
+    } = cache;
+
+    const minTy = Math.max(0, Math.floor(camY / S) - 1);
+    const maxTy = Math.min(rows - 1, Math.ceil((camY + viewH) / S) + 1);
+    const minX = camX - 16;
+    const maxX = camX + viewW + 16;
+    const minY = camY - 18;
+    const maxY = camY + viewH + 18;
+
+    // 1. Solid rock horizontal runs (cached gradients, zero Path2D clipping!)
     for (let ty = minTy; ty <= maxTy; ty++) {
       const runs = rowRuns[ty];
       const py = ty * S;
@@ -197,187 +275,116 @@ export class PixelRenderer {
         else if (r.type === TILE.CAVE_CRYSTAL) ctx.fillStyle = '#5c1aa8';
         else ctx.fillStyle = caveGrad;
 
-        // Slight 0.25 overlap prevents hairline anti-aliasing seams between rows
         ctx.fillRect(sx - 0.15, py - 0.15, rw + 0.3, S + 0.3);
-        if (r.type !== TILE.BEACH) {
-          solidPath.rect(sx, py, rw, S + 0.25);
+
+        // Subtle alternating synthwave rock strata tint strictly inside solid runs (no clip mask!)
+        if (r.type === TILE.SURFACE_ROCK && ((ty >> 2) & 1) === 0) {
+          ctx.fillStyle = 'rgba(180, 56, 235, 0.08)';
+          ctx.fillRect(sx, py, rw, S);
         }
       }
     }
 
-    // 2. Etched Synthwave Grid, Flowing Ultraviolet Strata & Cave Facets clipped strictly inside solid rock!
-    ctx.save();
-    ctx.clip(solidPath);
-
-    ctx.strokeStyle = 'rgba(255, 46, 151, 0.09)';
+    // 2. Etched Synthwave Rock Grid — 2 single batched strokes (ZERO Path2D clip overhead!)
+    ctx.strokeStyle = 'rgba(255, 46, 151, 0.095)';
     ctx.lineWidth = 0.55;
-    const gridStartY = Math.max(24 * S, Math.floor(camY / 16) * 16);
-    const gridEndY = Math.min(rows * S, camY + viewH + 16);
     ctx.beginPath();
-    for (let y = gridStartY; y <= gridEndY; y += 16) {
-      ctx.moveTo(minX, y);
-      ctx.lineTo(maxX, y);
+    for (let ty = Math.max(24, minTy); ty <= maxTy; ty++) {
+      if (ty % 2 !== 0) continue;
+      const runs = rowRuns[ty];
+      const py = ty * S;
+      for (let i = 0; i < runs.length; i++) {
+        const r = runs[i];
+        if (r.type === TILE.BEACH || r.x1 < minX || r.x0 > maxX) continue;
+        ctx.moveTo(Math.max(minX, r.x0), py);
+        ctx.lineTo(Math.min(maxX, r.x1), py);
+      }
     }
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(0, 245, 255, 0.055)';
-    const gridStartX = Math.max(0, Math.floor(minX / 24) * 24);
-    const gridEndX = Math.min(world.widthPx, maxX);
+    ctx.strokeStyle = 'rgba(0, 245, 255, 0.06)';
     ctx.beginPath();
-    for (let x = gridStartX; x <= gridEndX; x += 24) {
-      ctx.moveTo(x, gridStartY);
-      ctx.lineTo(x, gridEndY);
+    for (let i = 0; i < vertGridSegs.length; i++) {
+      const seg = vertGridSegs[i];
+      if (seg.x < minX || seg.x > maxX || seg.y1 < minY || seg.y0 > maxY) continue;
+      ctx.moveTo(seg.x, Math.max(minY, seg.y0));
+      ctx.lineTo(seg.x, Math.min(maxY, seg.y1));
     }
     ctx.stroke();
 
-    // Flowing ultraviolet & magenta geological strata ribbons
-    if (camY < 74 * S) {
-      const xStart = Math.max(0, Math.floor(minX / 48) * 48);
-      const xEnd = Math.min(world.widthPx, Math.ceil(maxX / 48) * 48);
-      for (let band = 0; band < 9; band++) {
-        const baseY = (28 + band * 4.5) * S;
-        if (baseY + 34 < camY || baseY - 22 > camY + viewH) continue;
-        ctx.fillStyle = band % 2 === 0 ? 'rgba(180, 56, 235, 0.16)' : 'rgba(255, 46, 151, 0.11)';
-        ctx.beginPath();
-        ctx.moveTo(xStart, baseY + 18);
-        for (let x = xStart; x <= xEnd; x += 48) {
-          const wy = baseY + Math.sin(x * 0.014 + band * 1.3) * 14 + Math.cos(x * 0.03 + band) * 5;
-          ctx.lineTo(x, wy);
-        }
-        ctx.lineTo(xEnd, baseY + 18);
-        ctx.closePath();
-        ctx.fill();
-      }
+    // 3. Batched Vertical Edge Rim Highlights
+    ctx.fillStyle = 'rgba(255, 66, 179, 0.68)';
+    for (let i = 0; i < wallLeftSurf.length; i++) {
+      const e = wallLeftSurf[i];
+      if (e.x < minX || e.x > maxX || e.y < minY || e.y > maxY) continue;
+      ctx.fillRect(e.x, e.y, 2.0, S);
+    }
+    ctx.fillStyle = 'rgba(0, 235, 255, 0.45)';
+    for (let i = 0; i < wallRightSurf.length; i++) {
+      const e = wallRightSurf[i];
+      if (e.x < minX || e.x > maxX || e.y < minY || e.y > maxY) continue;
+      ctx.fillRect(e.x, e.y, 1.8, S);
+    }
+    ctx.fillStyle = 'rgba(130, 58, 200, 0.35)';
+    for (let i = 0; i < wallLeftCave.length; i++) {
+      const e = wallLeftCave[i];
+      if (e.x < minX || e.x > maxX || e.y < minY || e.y > maxY) continue;
+      ctx.fillRect(e.x, e.y, 1.2, S);
+    }
+    ctx.fillStyle = 'rgba(0, 210, 240, 0.24)';
+    for (let i = 0; i < wallRightCave.length; i++) {
+      const e = wallRightCave[i];
+      if (e.x < minX || e.x > maxX || e.y < minY || e.y > maxY) continue;
+      ctx.fillRect(e.x, e.y, 1.2, S);
+    }
+    ctx.fillStyle = 'rgba(120, 48, 186, 0.30)';
+    for (let i = 0; i < caveCeilRuns.length; i++) {
+      const c = caveCeilRuns[i];
+      if (c.x + c.w < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
+      ctx.fillRect(c.x, c.y, c.w, 1.2);
     }
 
-    // Geometric neon cave facets
-    if (camY + viewH > 54 * S) {
-      for (let i = 0; i < facets.length; i++) {
-        const f = facets[i];
-        if (f.fx + f.fw < minX || f.fx - f.fw > maxX || f.fy + f.fh < camY || f.fy - f.fh > camY + viewH) continue;
-        ctx.fillStyle = f.alt ? 'rgba(128, 36, 214, 0.15)' : 'rgba(0, 220, 255, 0.07)';
-        ctx.beginPath();
-        ctx.moveTo(f.fx, f.fy);
-        ctx.lineTo(f.fx + f.fw, f.fy - f.fh * 0.3);
-        ctx.lineTo(f.fx + f.fw * 0.8, f.fy + f.fh);
-        ctx.lineTo(f.fx - f.fw * 0.2, f.fy + f.fh * 0.7);
-        ctx.closePath();
-        ctx.fill();
-      }
+    // 4. Merged Horizontal Top Turf, Beach & Cave Moss Caps (layered flat vector — crisp & zero per-tile gradients!)
+    for (let i = 0; i < turfCaps.length; i++) {
+      const c = turfCaps[i];
+      if (c.x + c.w < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
+      ctx.fillStyle = 'rgba(8, 2, 22, 0.55)';
+      ctx.fillRect(c.x - 0.5, c.y + 2.5, c.w + 1, 2.4);
+      ctx.fillStyle = '#08636b';
+      ctx.fillRect(c.x - 0.6, c.y + 1.5, c.w + 1.2, 2.2);
+      ctx.fillStyle = '#00e6a8';
+      ctx.fillRect(c.x - 0.6, c.y - 0.6, c.w + 1.2, 2.5);
+      ctx.fillStyle = 'rgba(210, 255, 245, 0.85)';
+      ctx.fillRect(c.x, c.y - 0.8, c.w, 1.0);
     }
-    ctx.restore();
-
-    // 3. Exposed Edge Highlights, Laser-Mint Turf Caps, Beach Rims, Faceted Crystals & Ceiling Vines (Pure Native Vector!)
-    const minY = camY - 18;
-    const maxY = camY + viewH + 18;
-    for (let i = 0; i < exposedEdges.length; i++) {
-      const e = exposedEdges[i];
-      if (e.px < minX || e.px > maxX || e.py < minY || e.py > maxY) continue;
-      const { px, py, t, aboveAir, belowAir, leftAir, rightAir, underwater, h, tx, ty } = e;
-
-      if (t === TILE.SURFACE_ROCK) {
-        if (leftAir) {
-          ctx.fillStyle = 'rgba(255, 66, 179, 0.68)';
-          ctx.fillRect(px, py, 2.0, S);
-        }
-        if (rightAir) {
-          ctx.fillStyle = 'rgba(0, 235, 255, 0.45)';
-          ctx.fillRect(px + S - 1.8, py, 1.8, S);
-        }
-        if (aboveAir) {
-          ctx.fillStyle = 'rgba(8, 2, 22, 0.55)';
-          ctx.beginPath();
-          ctx.roundRect(px - 0.5, py + 2.4, S + 1, 2.8, 1.4);
-          ctx.fill();
-
-          const tg = ctx.createLinearGradient(px, py - 1, px, py + 4);
-          tg.addColorStop(0, '#7dffdf');
-          tg.addColorStop(0.45, '#00e6a8');
-          tg.addColorStop(1, '#08636b');
-          ctx.fillStyle = tg;
-          ctx.beginPath();
-          ctx.roundRect(px - 0.6, py - 0.8, S + 1.2, 3.8 + (h > 0.5 ? 1.0 : 0), 1.8);
-          ctx.fill();
-
-          ctx.fillStyle = 'rgba(210, 255, 245, 0.8)';
-          ctx.beginPath();
-          ctx.roundRect(px, py - 0.8, S, 1.1, 0.5);
-          ctx.fill();
-        }
-      } else if (t === TILE.BEACH && aboveAir) {
-        const sg = ctx.createLinearGradient(px, py - 1, px, py + 3.5);
-        if (underwater) {
-          sg.addColorStop(0, '#c48ea6');
-          sg.addColorStop(0.55, '#8a4c78');
-          sg.addColorStop(1, '#4a2159');
-        } else {
-          sg.addColorStop(0, '#ffe4a8');
-          sg.addColorStop(0.55, '#f29e7e');
-          sg.addColorStop(1, '#9e4369');
-        }
-        ctx.fillStyle = sg;
-        ctx.beginPath();
-        ctx.roundRect(px - 0.5, py - 0.6, S + 1, 3.2, 1.5);
-        ctx.fill();
-      } else if (t === TILE.CAVE_CRYSTAL) {
-        const isMagenta = (tx + ty) % 3 === 0;
-        const cg = ctx.createLinearGradient(px, py, px + S, py + S);
-        cg.addColorStop(0, isMagenta ? '#ffb8f0' : '#a8fbff');
-        cg.addColorStop(0.5, isMagenta ? '#ff2e97' : '#00d9ff');
-        cg.addColorStop(1, '#3c1078');
-        ctx.fillStyle = cg;
-        ctx.beginPath();
-        ctx.roundRect(px, py, S, S, 1.4);
-        ctx.fill();
-
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.44)';
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px + S * 0.72, py);
-        ctx.lineTo(px + S * 0.28, py + S);
-        ctx.lineTo(px, py + S);
-        ctx.closePath();
-        ctx.fill();
-
-        if (aboveAir) {
-          const mg = ctx.createLinearGradient(px, py - 1, px, py + 3);
-          mg.addColorStop(0, '#7dffdf');
-          mg.addColorStop(1, '#00998a');
-          ctx.fillStyle = mg;
-          ctx.beginPath();
-          ctx.roundRect(px - 0.5, py - 0.8, S + 1, 3.2, 1.6);
-          ctx.fill();
-        }
-      } else if (t === TILE.CAVE_FLOOR && aboveAir) {
-        const mg = ctx.createLinearGradient(px, py - 1, px, py + 3.5);
-        mg.addColorStop(0, '#70ffdc');
-        mg.addColorStop(0.5, '#00d4a4');
-        mg.addColorStop(1, '#123e66');
-        ctx.fillStyle = mg;
-        ctx.beginPath();
-        ctx.roundRect(px - 0.6, py - 0.6, S + 1.2, 3.4, 1.6);
-        ctx.fill();
-      } else if (t === TILE.CAVE_ROCK && belowAir) {
-        ctx.fillStyle = '#182459';
-        ctx.beginPath();
-        ctx.arc(px + S * 0.5, py + S - 0.5, 4.6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#00c4a7';
-        ctx.beginPath();
-        ctx.arc(px + S * 0.35, py + S - 1.2, 2.6, 0, Math.PI * 2);
-        ctx.fill();
-        if (h > 0.65) {
-          ctx.strokeStyle = h > 0.82 ? '#ff42b3' : '#00e6b4';
-          ctx.lineWidth = 1.05;
-          ctx.beginPath();
-          ctx.moveTo(px + 4, py + S);
-          ctx.quadraticCurveTo(px + 2, py + S + 5, px + 4.5, py + S + 9 + h * 4);
-          ctx.stroke();
-        }
-      }
+    for (let i = 0; i < beachCaps.length; i++) {
+      const c = beachCaps[i];
+      if (c.x + c.w < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
+      ctx.fillStyle = '#f29e7e';
+      ctx.fillRect(c.x - 0.4, c.y + 0.8, c.w + 0.8, 2.0);
+      ctx.fillStyle = '#ffe4a8';
+      ctx.fillRect(c.x - 0.4, c.y - 0.6, c.w + 0.8, 1.5);
+    }
+    for (let i = 0; i < beachSubCaps.length; i++) {
+      const c = beachSubCaps[i];
+      if (c.x + c.w < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
+      ctx.fillStyle = '#8a4c78';
+      ctx.fillRect(c.x - 0.4, c.y + 0.8, c.w + 0.8, 2.0);
+      ctx.fillStyle = '#c48ea6';
+      ctx.fillRect(c.x - 0.4, c.y - 0.6, c.w + 0.8, 1.5);
+    }
+    for (let i = 0; i < mossCaps.length; i++) {
+      const c = mossCaps[i];
+      if (c.x + c.w < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
+      ctx.fillStyle = '#123e66';
+      ctx.fillRect(c.x - 0.5, c.y + 1.4, c.w + 1.0, 2.0);
+      ctx.fillStyle = '#00d4a4';
+      ctx.fillRect(c.x - 0.5, c.y - 0.6, c.w + 1.0, 2.2);
+      ctx.fillStyle = '#70ffdc';
+      ctx.fillRect(c.x, c.y - 0.7, c.w, 0.9);
     }
 
-    // 4. Sleek Cyber-Chrome Landing Pads drawn LIVE in pure native vector (zero blur at any zoom!)
+    // 5. Sleek Cyber-Chrome Landing Pads drawn LIVE in pure native vector (zero blur at any zoom!)
     for (const pad of world.pads) {
       if (pad.rightPx < minX - 8 || pad.leftPx > maxX + 8 || pad.y < minY - 12 || pad.y > maxY + 12) continue;
       const px = pad.leftPx;
@@ -385,42 +392,23 @@ export class PixelRenderer {
       const pw = pad.widthPx;
 
       ctx.fillStyle = '#130829';
-      ctx.beginPath();
-      ctx.roundRect(px - 1, py + 1, pw + 2, 7.5, 2);
-      ctx.fill();
+      ctx.fillRect(px - 1, py + 1, pw + 2, 7.2);
 
-      const deckGrad = ctx.createLinearGradient(px, py, px, py + 6);
-      deckGrad.addColorStop(0, '#e8dbff');
-      deckGrad.addColorStop(0.35, '#765aa8');
-      deckGrad.addColorStop(1, '#27154d');
-      ctx.fillStyle = deckGrad;
-      ctx.beginPath();
-      ctx.roundRect(px - 1.5, py - 0.5, pw + 3, 5.2, 1.8);
-      ctx.fill();
+      ctx.fillStyle = '#765aa8';
+      ctx.fillRect(px - 1.5, py - 0.5, pw + 3, 4.8);
+      ctx.fillStyle = '#e8dbff';
+      ctx.fillRect(px - 1.5, py - 0.5, pw + 3, 1.6);
 
       ctx.fillStyle = pad.isBase ? '#00ffaa' : '#00f5ff';
       ctx.fillRect(px, py - 0.6, pw, 1.1);
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(px + 1, py + 4.2, pw - 2, 2.4, 0.8);
-      ctx.clip();
       ctx.fillStyle = '#14082b';
-      ctx.fillRect(px, py + 4, pw, 3);
+      ctx.fillRect(px + 1, py + 4.2, pw - 2, 2.4);
       ctx.fillStyle = '#ff2e97';
-      for (let sx = px - 4; sx < px + pw + 6; sx += 7) {
-        ctx.beginPath();
-        ctx.moveTo(sx, py + 7);
-        ctx.lineTo(sx + 3.5, py + 4);
-        ctx.lineTo(sx + 6.5, py + 4);
-        ctx.lineTo(sx + 3, py + 7);
-        ctx.closePath();
-        ctx.fill();
+      for (let sx = px + 2; sx < px + pw - 3; sx += 7) {
+        ctx.fillRect(sx, py + 4.4, 3.5, 2.0);
       }
-      ctx.restore();
     }
-
-    ctx.restore();
   }
 
   render(state) {
@@ -465,12 +453,13 @@ export class PixelRenderer {
     this.drawProps(ctx, world, camX, camY, viewW, viewH, time);
     this.drawPads(ctx, world, camX, camY, viewW, viewH, time, activeMission);
     this.drawCollectibles(ctx, world, camX, camY, viewW, viewH, time);
-    this.drawParticles(ctx, particles);
+    this.drawParticles(ctx, particles, world);
     if (state.meteors && state.meteors.length > 0) {
       this.drawMeteors(ctx, state.meteors);
     }
 
     if (!lander.crashed) {
+      this.drawHangingCargo(ctx, state);
       this.drawLander(ctx, lander, time, activeMission);
     }
 
@@ -493,167 +482,201 @@ export class PixelRenderer {
   }
 
   drawBackground(ctx, w, h, camX, camY, caveBlend, time, world) {
-    // Deep Synthwave Cavern Backdrop
-    const caveBg = ctx.createLinearGradient(0, 0, 0, h);
-    caveBg.addColorStop(0, '#070314');
-    caveBg.addColorStop(1, '#14082e');
-    ctx.fillStyle = caveBg;
+    // Smooth sky transition into deep starry space as altitude increases (infinite sky!)
+    const spaceBlend = Math.max(0, Math.min(1, (120 - camY) / 520));
+
+    // Deep Space / Cavern Base Backdrop
+    const baseBg = ctx.createLinearGradient(0, 0, 0, h);
+    if (caveBlend < 0.5 && spaceBlend > 0.01) {
+      baseBg.addColorStop(0, '#02010a');
+      baseBg.addColorStop(0.6, '#050214');
+      baseBg.addColorStop(1, '#0b0420');
+    } else {
+      baseBg.addColorStop(0, '#070314');
+      baseBg.addColorStop(1, '#14082e');
+    }
+    ctx.fillStyle = baseBg;
     ctx.fillRect(0, 0, w, h);
 
     if (caveBlend < 0.99) {
-      ctx.save();
-      ctx.globalAlpha = 1 - caveBlend;
+      const surfaceAlpha = 1 - caveBlend;
+      const skyAlpha = surfaceAlpha * (1 - spaceBlend);
 
-      // 1. Iconic Outrun Multi-Stop Sky Gradient
-      const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, '#09041c');
-      sky.addColorStop(0.28, '#260b4d');
-      sky.addColorStop(0.56, '#75156b');
-      sky.addColorStop(0.80, '#e32b7b');
-      sky.addColorStop(1, '#ff7347');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h);
-
-      // 2. Twinkling Crisp Zenith Stars
-      for (let i = 0; i < 42; i++) {
-        const sx = (((i * 97.3 - camX * 0.04) % w) + w) % w;
-        const sy = (hash2d(i, 7) * h * 0.48);
-        const tw = 0.45 + Math.sin(time * 2.4 + i * 1.9) * 0.45;
-        ctx.fillStyle = i % 5 === 0 ? `rgba(0, 245, 255, ${tw.toFixed(2)})` : `rgba(255, 235, 255, ${tw.toFixed(2)})`;
-        ctx.beginPath();
-        ctx.arc(sx, sy, i % 6 === 0 ? 1.5 : 0.95, 0, Math.PI * 2);
-        ctx.fill();
+      // 1. Outrun Sunset Sky Gradient (transitions smoothly into dark starry space as you climb!)
+      if (skyAlpha > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = skyAlpha;
+        const sky = ctx.createLinearGradient(0, 0, 0, h);
+        sky.addColorStop(0, '#09041c');
+        sky.addColorStop(0.28, '#260b4d');
+        sky.addColorStop(0.56, '#75156b');
+        sky.addColorStop(0.80, '#e32b7b');
+        sky.addColorStop(1, '#ff7347');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
       }
 
-      // 3. Giant Iconic Sliced Synthwave Sunset Sun!
-      const sunX = w * 0.56 - (camX - 760) * 0.04;
-      const sunY = h * 0.28 - (camY - 270) * 0.05;
+      // 2. Infinite Full-Height Parallax Starfield (spans 100% of viewport height down to mountain ridges!)
+      ctx.save();
+      ctx.globalAlpha = surfaceAlpha;
+      const starCount = 140;
+      for (let i = 0; i < starCount; i++) {
+        const isDeepStar = i >= 50;
+        const speed = i % 3 === 0 ? 0.09 : i % 3 === 1 ? 0.05 : 0.025;
+        const sx = (((i * 97.3 - camX * speed) % w) + w) % w;
+        // Spread EVERY star across the full 0..h height (mountains naturally occlude lower stars on the surface!)
+        const baseY = hash2d(i, isDeepStar ? 19 : 7) * h;
+        const sy = (((baseY - camY * speed * 1.15) % h) + h) % h;
+        const tw = 0.5 + Math.sin(time * (1.8 + (i % 4) * 0.45) + i * 1.9) * 0.48;
+        // Subtle in bright lower sunset sky, full crisp brightness across entire screen in space!
+        const verticalFade = isDeepStar
+          ? Math.min(1, spaceBlend * 1.45)
+          : Math.max(spaceBlend, 1 - (sy / Math.max(1, h)) * 0.65);
+        const alpha = verticalFade * (isDeepStar ? 0.92 : 0.72 + spaceBlend * 0.28) * tw;
+        if (alpha <= 0.04) continue;
+        ctx.fillStyle =
+          i % 7 === 0
+            ? `rgba(0, 245, 255, ${alpha.toFixed(2)})`
+            : i % 11 === 0
+              ? `rgba(255, 210, 150, ${alpha.toFixed(2)})`
+              : `rgba(255, 244, 255, ${alpha.toFixed(2)})`;
+        const r = i % 9 === 0 ? 2.1 : i % 4 === 0 ? 1.5 : 1.05;
+        ctx.fillRect(sx - r * 0.5, sy - r * 0.5, r, r);
+      }
+
+      // 3. Sliced Synthwave Sun, Clouds, Mountains & Grid — kept solid & naturally pushed downward by parallax!
+      const sunX = Math.max(w * 0.25, Math.min(w * 0.85, w * 0.56 - (camX - 760) * 0.018));
+      const sunY = h * 0.28 - (camY - 270) * 0.16;
       const sunR = Math.min(w, h) * 0.21;
 
-      // Radiant atmospheric sunset bloom
-      const halo = ctx.createRadialGradient(sunX, sunY, sunR * 0.65, sunX, sunY, sunR * 2.4);
-      halo.addColorStop(0, 'rgba(255, 82, 168, 0.48)');
-      halo.addColorStop(0.5, 'rgba(255, 110, 75, 0.18)');
-      halo.addColorStop(1, 'rgba(140, 20, 120, 0)');
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, sunR * 2.4, 0, Math.PI * 2);
-      ctx.fill();
+      if (sunY - sunR * 2.4 < h) {
+        const halo = ctx.createRadialGradient(sunX, sunY, sunR * 0.65, sunX, sunY, sunR * 2.4);
+        halo.addColorStop(0, 'rgba(255, 82, 168, 0.48)');
+        halo.addColorStop(0.5, 'rgba(255, 110, 75, 0.18)');
+        halo.addColorStop(1, 'rgba(140, 20, 120, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunR * 2.4, 0, Math.PI * 2);
+        ctx.fill();
 
-      // Sliced retro sun body (clipped cleanly into horizontal scanline bands on the lower half!)
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
-      ctx.clip();
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+        ctx.clip();
 
-      const sunGrad = ctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR);
-      sunGrad.addColorStop(0, '#fff799');
-      sunGrad.addColorStop(0.38, '#ff9d3b');
-      sunGrad.addColorStop(0.74, '#ff2a85');
-      sunGrad.addColorStop(1, '#a6127d');
-      ctx.fillStyle = sunGrad;
-      ctx.fillRect(sunX - sunR, sunY - sunR, sunR * 2, sunR * 2);
+        const sunGrad = ctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR);
+        sunGrad.addColorStop(0, '#fff799');
+        sunGrad.addColorStop(0.38, '#ff9d3b');
+        sunGrad.addColorStop(0.74, '#ff2a85');
+        sunGrad.addColorStop(1, '#a6127d');
+        ctx.fillStyle = sunGrad;
+        ctx.fillRect(sunX - sunR, sunY - sunR, sunR * 2, sunR * 2);
 
-      // Classic Outrun horizontal cutouts across the lower half of the sun
-      ctx.fillStyle = '#9c196e';
-      const slices = [0.06, 0.22, 0.38, 0.53, 0.67, 0.80];
-      slices.forEach((frac, idx) => {
-        const sy = sunY + sunR * frac;
-        const sh = Math.max(2, sunR * (0.025 + idx * 0.015));
-        ctx.fillRect(sunX - sunR - 2, sy, sunR * 2 + 4, sh);
-      });
-      ctx.restore();
+        ctx.fillStyle = '#9c196e';
+        const slices = [0.06, 0.22, 0.38, 0.53, 0.67, 0.80];
+        slices.forEach((frac, idx) => {
+          const sy = sunY + sunR * frac;
+          const sh = Math.max(2, sunR * (0.025 + idx * 0.015));
+          ctx.fillRect(sunX - sunR - 2, sy, sunR * 2 + 4, sh);
+        });
+        ctx.restore();
+      }
 
-      // 4. Neon-Rimmed Sunset Clouds
+      // 4. Neon-Rimmed Sunset Clouds (pushed cleanly downward below you as you climb!)
       const cloudDrift = time * 11;
       for (let i = 0; i < 5; i++) {
         const span = w + 340;
         const cx = (((i * 255 + cloudDrift - camX * 0.22) % span) + span) % span - 170;
-        const cy = h * (0.14 + (i % 3) * 0.12) - (camY - 270) * 0.1;
+        const cy = h * (0.14 + (i % 3) * 0.12) - (camY - 270) * 0.32;
+        if (cy > h + 60 || cy < -60) continue;
         const s = Math.min(w, h) * (0.0013 + (i % 3) * 0.0003);
         this.drawSynthCloud(ctx, cx, cy, Math.max(0.55, s * 1.1));
       }
 
       // 5. Far Jagged Synthwave Mountain Peaks with Glowing Hot-Pink Ridges!
-      const farY = h * 0.67 - (camY - 270) * 0.22;
-      ctx.beginPath();
-      ctx.moveTo(0, h);
-      const farPts = [];
-      for (let x = 0; x <= w + 28; x += 28) {
-        const wx = x * 0.45 + camX * 0.2;
-        const peak = 52 + Math.abs(Math.sin(wx * 0.014)) * 68 + Math.abs(Math.cos(wx * 0.026)) * 26;
-        const py = farY - peak;
-        farPts.push([x, py]);
-        ctx.lineTo(x, py);
-      }
-      ctx.lineTo(w, h);
-      ctx.closePath();
-      const farGrad = ctx.createLinearGradient(0, farY - 140, 0, h);
-      farGrad.addColorStop(0, '#290d52');
-      farGrad.addColorStop(1, '#110526');
-      ctx.fillStyle = farGrad;
-      ctx.fill();
-
-      // Neon magenta rim along the far peaks
-      ctx.strokeStyle = 'rgba(255, 46, 151, 0.72)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      farPts.forEach(([x, py], idx) => (idx === 0 ? ctx.moveTo(x, py) : ctx.lineTo(x, py)));
-      ctx.stroke();
-
-      // 6. Midground Obsidian Synth Mesas with Electric Cyan Rim Glow + Silhouetted Trees
-      const midY = h * 0.79 - (camY - 270) * 0.4;
-      ctx.beginPath();
-      ctx.moveTo(0, h);
-      const midPts = [];
-      for (let x = 0; x <= w + 20; x += 20) {
-        const wx = x * 0.5 + camX * 0.4;
-        const hill = 30 + Math.sin(wx * 0.015) * 28 + Math.cos(wx * 0.032) * 14;
-        const py = midY - hill;
-        midPts.push([x, py]);
-        ctx.lineTo(x, py);
-      }
-      ctx.lineTo(w, h);
-      ctx.closePath();
-      const midGrad = ctx.createLinearGradient(0, midY - 90, 0, h);
-      midGrad.addColorStop(0, '#190838');
-      midGrad.addColorStop(1, '#09031a');
-      ctx.fillStyle = midGrad;
-      ctx.fill();
-
-      // Electric cyan neon edge along midground ridge
-      ctx.strokeStyle = 'rgba(0, 245, 255, 0.55)';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      midPts.forEach(([x, py], idx) => (idx === 0 ? ctx.moveTo(x, py) : ctx.lineTo(x, py)));
-      ctx.stroke();
-
-      // Subtle Synthwave Perspective Grid shimmering over the lower horizon!
-      ctx.save();
-      ctx.beginPath();
-      midPts.forEach(([x, py], idx) => (idx === 0 ? ctx.moveTo(x, py) : ctx.lineTo(x, py)));
-      ctx.lineTo(w, h);
-      ctx.lineTo(0, h);
-      ctx.closePath();
-      ctx.clip();
-      ctx.strokeStyle = 'rgba(255, 46, 151, 0.16)';
-      ctx.lineWidth = 1;
-      for (let gy = midY - 20; gy < h; gy += 18) {
+      const farY = h * 0.67 - (camY - 270) * 0.38;
+      if (farY - 150 < h) {
         ctx.beginPath();
-        ctx.moveTo(0, gy);
-        ctx.lineTo(w, gy);
+        ctx.moveTo(0, h);
+        const farPts = [];
+        for (let x = 0; x <= w + 28; x += 28) {
+          const wx = x * 0.45 + camX * 0.2;
+          const peak = 52 + Math.abs(Math.sin(wx * 0.014)) * 68 + Math.abs(Math.cos(wx * 0.026)) * 26;
+          const py = farY - peak;
+          farPts.push([x, py]);
+          ctx.lineTo(x, py);
+        }
+        ctx.lineTo(w, h);
+        ctx.closePath();
+        const farGrad = ctx.createLinearGradient(0, farY - 140, 0, Math.max(farY, h));
+        farGrad.addColorStop(0, '#290d52');
+        farGrad.addColorStop(1, '#110526');
+        ctx.fillStyle = farGrad;
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(255, 46, 151, 0.72)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        farPts.forEach(([x, py], idx) => (idx === 0 ? ctx.moveTo(x, py) : ctx.lineTo(x, py)));
         ctx.stroke();
       }
-      const vanishX = w * 0.5;
-      const vanishY = midY - 80;
-      for (let i = -8; i <= 8; i++) {
-        const bx = vanishX + i * (w * 0.12) - ((camX * 0.35) % (w * 0.12));
+
+      // 6. Midground Obsidian Synth Mesas with Electric Cyan Rim Glow + Horizon Grid
+      const midY = h * 0.79 - (camY - 270) * 0.56;
+      if (midY - 90 < h) {
         ctx.beginPath();
-        ctx.moveTo(vanishX, vanishY);
-        ctx.lineTo(bx, h + 20);
+        ctx.moveTo(0, h);
+        const midPts = [];
+        for (let x = 0; x <= w + 20; x += 20) {
+          const wx = x * 0.5 + camX * 0.4;
+          const hill = 30 + Math.sin(wx * 0.015) * 28 + Math.cos(wx * 0.032) * 14;
+          const py = midY - hill;
+          midPts.push([x, py]);
+          ctx.lineTo(x, py);
+        }
+        ctx.lineTo(w, h);
+        ctx.closePath();
+        const midGrad = ctx.createLinearGradient(0, midY - 90, 0, Math.max(midY, h));
+        midGrad.addColorStop(0, '#190838');
+        midGrad.addColorStop(1, '#09031a');
+        ctx.fillStyle = midGrad;
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(0, 245, 255, 0.55)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        midPts.forEach(([x, py], idx) => (idx === 0 ? ctx.moveTo(x, py) : ctx.lineTo(x, py)));
         ctx.stroke();
+
+        ctx.save();
+        ctx.beginPath();
+        midPts.forEach(([x, py], idx) => (idx === 0 ? ctx.moveTo(x, py) : ctx.lineTo(x, py)));
+        ctx.lineTo(w, h);
+        ctx.lineTo(0, h);
+        ctx.closePath();
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(255, 46, 151, 0.16)';
+        ctx.lineWidth = 1;
+        for (let gy = midY - 20; gy < h; gy += 18) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(w, gy);
+          ctx.stroke();
+        }
+        const vanishX = w * 0.5;
+        const vanishY = midY - 80;
+        const gridStep = w * 0.12;
+        const gridShift = (((camX * 0.35) % gridStep) + gridStep) % gridStep;
+        for (let i = -9; i <= 9; i++) {
+          const bx = vanishX + i * gridStep - gridShift;
+          ctx.beginPath();
+          ctx.moveTo(vanishX, vanishY);
+          ctx.lineTo(bx, h + 20);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
-      ctx.restore();
 
       ctx.restore();
     }
@@ -686,10 +709,10 @@ export class PixelRenderer {
       ctx.restore();
     }
 
-    // Neon wind streaks
-    if (caveBlend < 0.4 && Math.abs(world.surfaceWind) > 5) {
+    // Neon wind streaks (only in lower atmosphere, fade out cleanly as you climb into space!)
+    if (caveBlend < 0.4 && spaceBlend < 0.7 && Math.abs(world.surfaceWind) > 5) {
       ctx.save();
-      ctx.globalAlpha = (1 - caveBlend) * 0.28;
+      ctx.globalAlpha = (1 - caveBlend) * (1 - spaceBlend / 0.7) * 0.28;
       ctx.strokeStyle = '#ff94d4';
       ctx.lineWidth = 1.4;
       ctx.lineCap = 'round';
@@ -808,8 +831,8 @@ export class PixelRenderer {
         ctx.fillRect(x0, bedTopY + sandH - 1, x1 - x0, Math.max(0, bottomY - (bedTopY + sandH - 1)));
       };
 
-      if (leftX < 0) drawOuterSeabed(leftX, 1, leftOuterY);
-      if (rightX > world.widthPx) drawOuterSeabed(world.widthPx - 1, rightX, rightOuterY);
+      if (leftX < 0) drawOuterSeabed(leftX, Math.min(1, rightX), leftOuterY);
+      if (rightX > world.widthPx) drawOuterSeabed(Math.max(world.widthPx - 1, leftX), rightX, rightOuterY);
     } else {
       // Translucent shimmering water glaze & waves clipped STRICTLY along the exact stepped seabed contour (zero gaps or diagonal lines!)
       const drawCoastalSurface = (isLeft) => {
@@ -823,27 +846,38 @@ export class PixelRenderer {
         ctx.save();
         ctx.beginPath();
         if (isLeft) {
-          ctx.moveTo(sx, seaY - 2);
-          ctx.lineTo(ex, seaY - 2);
-          // Trace exact stepped surfaceY contour from shoreline outward to x=0
-          for (let tx = 15; tx >= 0; tx--) {
-            const stepY = Math.max(seaY, world.surfaceY[tx] * TILE_SIZE);
-            ctx.lineTo((tx + 1) * TILE_SIZE, stepY);
-            ctx.lineTo(tx * TILE_SIZE, stepY);
+          if (ex <= 0) {
+            // Pure infinite open ocean beyond the left coastline!
+            ctx.rect(sx, seaY - 2, ex - sx, leftOuterY - (seaY - 2));
+          } else {
+            ctx.moveTo(sx, seaY - 2);
+            ctx.lineTo(ex, seaY - 2);
+            // Trace exact stepped surfaceY contour from shoreline outward to x=0
+            for (let tx = 15; tx >= 0; tx--) {
+              const stepY = Math.max(seaY, world.surfaceY[tx] * TILE_SIZE);
+              ctx.lineTo((tx + 1) * TILE_SIZE, stepY);
+              ctx.lineTo(tx * TILE_SIZE, stepY);
+            }
+            ctx.lineTo(sx, leftOuterY);
+            ctx.closePath();
           }
-          ctx.lineTo(sx, leftOuterY);
         } else {
-          ctx.moveTo(sx, seaY - 2);
-          ctx.lineTo(ex, seaY - 2);
-          ctx.lineTo(ex, rightOuterY);
-          // Trace exact stepped surfaceY contour from outer edge back to shoreline
-          for (let tx = world.cols - 1; tx >= world.cols - 16; tx--) {
-            const stepY = Math.max(seaY, world.surfaceY[tx] * TILE_SIZE);
-            ctx.lineTo((tx + 1) * TILE_SIZE, stepY);
-            ctx.lineTo(tx * TILE_SIZE, stepY);
+          if (sx >= world.widthPx) {
+            // Pure infinite open ocean beyond the right coastline!
+            ctx.rect(sx, seaY - 2, ex - sx, rightOuterY - (seaY - 2));
+          } else {
+            ctx.moveTo(sx, seaY - 2);
+            ctx.lineTo(ex, seaY - 2);
+            ctx.lineTo(ex, rightOuterY);
+            // Trace exact stepped surfaceY contour from outer edge back to shoreline
+            for (let tx = world.cols - 1; tx >= world.cols - 16; tx--) {
+              const stepY = Math.max(seaY, world.surfaceY[tx] * TILE_SIZE);
+              ctx.lineTo((tx + 1) * TILE_SIZE, stepY);
+              ctx.lineTo(tx * TILE_SIZE, stepY);
+            }
+            ctx.closePath();
           }
         }
-        ctx.closePath();
         ctx.clip();
 
         // Smooth translucent water tint strictly inside the open water volume above the sand
@@ -862,9 +896,7 @@ export class PixelRenderer {
           ctx.fillStyle = r % 2 === 0 ? 'rgba(0, 245, 255, 0.48)' : 'rgba(255, 82, 175, 0.42)';
           for (let wx = Math.floor(sx / 28) * 28 - 28; wx < ex + 28; wx += 28) {
             const segW = 10 + (r % 3) * 4;
-            ctx.beginPath();
-            ctx.roundRect(wx + waveShift, ry, segW, 1.2, 0.6);
-            ctx.fill();
+            ctx.fillRect(wx + waveShift, ry, segW, 1.2);
           }
         }
 
@@ -1019,6 +1051,52 @@ export class PixelRenderer {
     }
   }
 
+  drawHangingCargo(ctx, state) {
+    const cb = state.cargoBody;
+    const m = state.activeMission;
+    if (!cb || !cb.active || !m || !m.pickedUp) return;
+
+    const ax = cb.ax;
+    const ay = cb.ay;
+    // Attach rope cleanly to top hook of the swinging cargo package
+    const hookX = cb.x + Math.sin(cb.angle) * 2.5;
+    const hookY = cb.y - Math.cos(cb.angle) * 2.5;
+    const dist = Math.hypot(hookX - ax, hookY - ay);
+    const slack = Math.max(0, 10.5 - dist);
+    const midX = (ax + hookX) * 0.5;
+    const midY = (ay + hookY) * 0.5 + slack * 0.35;
+
+    ctx.save();
+    // Outer soft cyan tether glow
+    ctx.strokeStyle = 'rgba(0, 245, 255, 0.45)';
+    ctx.lineWidth = 2.0;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.quadraticCurveTo(midX, midY, hookX, hookY);
+    ctx.stroke();
+
+    // Crisp synth-chrome core rope cable
+    ctx.strokeStyle = '#e8f8ff';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.quadraticCurveTo(midX, midY, hookX, hookY);
+    ctx.stroke();
+
+    // Small glowing anchor ring under the lander belly
+    ctx.fillStyle = '#00f5ff';
+    ctx.beginPath();
+    ctx.arc(ax, ay, 1.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Swinging delivery package suspended from the short rope!
+    ctx.translate(cb.x, cb.y);
+    ctx.rotate(cb.angle);
+    this.sprites.drawCargo(ctx, 0, 0, m.cargoStyle);
+    ctx.restore();
+  }
+
   drawLander(ctx, lander, time, activeMission) {
     ctx.save();
     ctx.translate(lander.x, lander.y);
@@ -1028,8 +1106,8 @@ export class PixelRenderer {
       ctx.globalAlpha = 0.45;
     }
 
-    const cargoStyle = activeMission && activeMission.pickedUp ? activeMission.cargoStyle : null;
-    this.sprites.drawLander(ctx, lander.chassisId, lander.leftFlame, lander.rightFlame, time, cargoStyle);
+    // Delivery package now hangs dynamically on a short rope (drawn in drawHangingCargo)
+    this.sprites.drawLander(ctx, lander.chassisId, lander.leftFlame, lander.rightFlame, time, null);
     ctx.restore();
   }
 
@@ -1091,16 +1169,53 @@ export class PixelRenderer {
     }
   }
 
-  drawParticles(ctx, particles) {
+  drawParticles(ctx, particles, world) {
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
-      const alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+      // Environmental ambient particles only render in open air — never over solid terrain!
+      if (p.ambient && world) {
+        const tx = Math.floor(p.x / TILE_SIZE);
+        const ty = Math.floor(p.y / TILE_SIZE);
+        if (world.getTile(tx, ty) !== TILE.AIR) continue;
+      }
+      let alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+      if (p.ambient && p.y < 140) {
+        // Fade atmospheric particles smoothly to 0 as altitude climbs toward space!
+        const atmoFade = Math.max(0, Math.min(1, (p.y + 100) / 240));
+        alpha *= atmoFade;
+        if (alpha <= 0.01) continue;
+      }
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size * 0.65 + (1 - alpha) * 0.5, 0, Math.PI * 2);
-      ctx.fill();
+      if (p.shape === 'leaf') {
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot || 0);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.size * 1.15, p.size * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.shape === 'coconut') {
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot || 0);
+        ctx.fillStyle = '#5c2046';
+        ctx.strokeStyle = '#14082b';
+        ctx.lineWidth = 0.45;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Warm sunset highlight on coconut
+        ctx.fillStyle = '#ff6bb5';
+        ctx.beginPath();
+        ctx.arc(-p.size * 0.28, -p.size * 0.28, p.size * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = p.color;
+        const radius = p.ambient ? p.size * 0.6 : p.size * 0.65 + (1 - alpha) * 0.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
   }
@@ -1255,9 +1370,9 @@ export class PixelRenderer {
     // 1. Sleek Top-Middle Telemetry Pod (Fuel, Hull, Touchdown Status)
     // On wide landscape/foldable screens, sits right at top-center between left & right HUD pills;
     // on narrow portrait phones, sits cleanly beneath the top pills so nothing overlaps!
-    const isNarrow = w < 620;
+    const isNarrow = w < 780;
     const cx = w * 0.5;
-    const barW = isNarrow ? Math.max(76, Math.min(116, w * 0.30)) : Math.max(82, Math.min(118, w * 0.15));
+    const barW = w < 620 ? Math.max(76, Math.min(116, w * 0.30)) : Math.max(82, Math.min(118, w * 0.15));
     const gap = 14;
     const barH = 9;
     let podTop = 8;
@@ -1366,8 +1481,7 @@ export class PixelRenderer {
         ctx.save();
         ctx.translate(ix, iy);
         ctx.rotate(ang);
-        ctx.shadowColor = arrowCol;
-        ctx.shadowBlur = 12;
+        // Fast neon halo (no shadowBlur for 60fps Firefox Canvas2D!)
         ctx.fillStyle = arrowCol;
         ctx.strokeStyle = 'rgba(11, 4, 28, 0.92)';
         ctx.lineWidth = 2.2;

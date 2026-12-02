@@ -13,6 +13,7 @@ const overlayRoot = document.getElementById('overlay-root');
 const hudTop = document.getElementById('hud-top');
 const hudSector = document.getElementById('hud-sector');
 const hudCredits = document.getElementById('hud-credits');
+const hudCrystals = document.getElementById('hud-crystals');
 const hudQuota = document.getElementById('hud-quota');
 const hudBanner = document.getElementById('hud-mission-banner');
 const hudToast = document.getElementById('hud-toast');
@@ -57,6 +58,7 @@ function updateHud(engine) {
   const rs = engine.runStats;
   hudSector.textContent = `SEC ${rs.sector}`;
   hudCredits.textContent = `${rs.credits} CR`;
+  hudCrystals.textContent = `${rs.crystals} ◆`;
   hudQuota.textContent = `${rs.sectorDeliveries}/${rs.sectorQuota} DEL`;
 
   const atBase = Boolean(engine.lander.landedPad?.isBase);
@@ -69,7 +71,8 @@ function updateHud(engine) {
     if (!m.pickedUp) {
       hudBanner.textContent = `PICKUP: ${m.title} @ ${m.fromName}`;
     } else {
-      hudBanner.textContent = `DELIVER TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} CR)`;
+      const timerTxt = m.departedStartPad ? ` · ${(m.flightTime || 0).toFixed(1)}s` : '';
+      hudBanner.textContent = `DELIVER TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} CR${timerTxt})`;
     }
   } else if (rs.sectorDeliveries >= rs.sectorQuota) {
     hudBanner.classList.remove('hidden');
@@ -261,9 +264,10 @@ const unlockOnFirstGesture = () => {
 window.addEventListener('pointerdown', unlockOnFirstGesture, { once: true });
 window.addEventListener('keydown', unlockOnFirstGesture, { once: true });
 
-// Pause cleanly when Android app goes to background
+// Auto-save & pause cleanly when Android app or browser tab goes to background / exits
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    engine.saveRunAutoSave();
     audio.suspendForBackground();
     if (engine.mode === 'playing') {
       engine.pauseGame();
@@ -271,6 +275,14 @@ document.addEventListener('visibilitychange', () => {
   } else {
     audio.resumeFromBackground();
   }
+});
+
+window.addEventListener('pagehide', () => {
+  engine.saveRunAutoSave();
+});
+
+window.addEventListener('beforeunload', () => {
+  engine.saveRunAutoSave();
 });
 
 // Register PWA Service Worker & Capture Install Prompt
@@ -288,6 +300,10 @@ window.addEventListener('beforeinstallprompt', (e) => {
   }
 });
 
-// Show Title Screen & Start Game Loop!
-renderOverlay(overlayRoot, 'title', engine, meta, () => saveMeta(meta), showToast);
+// Automatically resume an auto-saved run where you left off, or show the New Run Title Screen!
+if (engine.getAutoSaveSummary()) {
+  engine.continueSavedRun();
+} else {
+  renderOverlay(overlayRoot, 'title', engine, meta, () => saveMeta(meta), showToast);
+}
 engine.start();
