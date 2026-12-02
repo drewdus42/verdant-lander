@@ -1,0 +1,12 @@
+{
+  "appId": "com.verdantlander.game",
+  "appName": "Verdant Lander",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0e1528",
+    "allowMixedContent": false
+  }
+}
