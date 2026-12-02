@@ -273,6 +273,21 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+// Register PWA Service Worker & Capture Install Prompt
+if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.()) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+  });
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  window.__pwaInstallPrompt = e;
+  if (engine.mode === 'title') {
+    renderOverlay(overlayRoot, 'title', engine, meta, () => saveMeta(meta), showToast);
+  }
+});
+
 // Show Title Screen & Start Game Loop!
 renderOverlay(overlayRoot, 'title', engine, meta, () => saveMeta(meta), showToast);
 engine.start();

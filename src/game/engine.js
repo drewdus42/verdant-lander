@@ -3,7 +3,7 @@
 import { TILE, PALETTE } from './palette.js';
 import { generateSector, TILE_SIZE } from './worldGen.js';
 import { generateSectorContracts } from './missions.js';
-import { createInitialRunStats, rollPerkChoices } from './upgrades.js';
+import { CHASSIS_LIST, WORKSHOP_UPGRADES, createInitialRunStats, rollPerkChoices } from './upgrades.js';
 
 const GRAVITY = 56;
 const FIXED_DT = 1 / 60;
@@ -33,6 +33,8 @@ export class GameEngine {
 
     this.particles = [];
     this.popups = [];
+    this.meteors = [];
+    this.meteorStorm = { phase: 'idle', timer: 48, spawnAcc: 0, dir: 1 };
     this.shake = 0;
     this.strandedTimer = 0;
     this.baseAutoOpenTimer = 0;
@@ -118,6 +120,13 @@ export class GameEngine {
     this.activeMission = null;
     this.particles = [];
     this.popups = [];
+    this.meteors = [];
+    this.meteorStorm = {
+      phase: 'idle',
+      timer: 42 + Math.random() * 34,
+      spawnAcc: 0,
+      dir: Math.random() < 0.5 ? -1 : 1
+    };
     this.strandedTimer = 0;
     this.baseAutoOpenTimer = 0;
 
@@ -217,6 +226,109 @@ export class GameEngine {
     this.audio.updateThruster(0);
     this.mode = 'paused';
     this.cb.onOverlayChange('paused');
+  }
+
+  openDebugMenu() {
+    if (this.mode !== 'playing' && this.mode !== 'paused' && this.mode !== 'base') return;
+    this.clearInputs();
+    this.audio.updateThruster(0);
+    this.mode = 'debug';
+    this.cb.onOverlayChange('debug');
+  }
+
+  // --- DEBUG MENU HELPERS ---
+  triggerMeteorStorm(skipWarning = false) {
+    this.meteorStorm.dir = Math.random() < 0.5 ? -1 : 1;
+    this.meteorStorm.spawnAcc = 0;
+    if (skipWarning) {
+      this.meteorStorm.phase = 'active';
+      this.meteorStorm.timer = 15;
+      this.cb.onToast('☄ METEOR STORM ACTIVE! TAKE COVER!', true);
+    } else {
+      this.meteorStorm.phase = 'warning';
+      this.meteorStorm.timer = 2.8;
+      this.audio.playWarning();
+      this.cb.onToast('☄ METEOR STORM INCOMING — TAKE COVER!', true);
+    }
+  }
+
+  stopMeteorStorm() {
+    this.meteorStorm.phase = 'idle';
+    this.meteorStorm.timer = 50 + Math.random() * 35;
+    this.meteors = [];
+  }
+
+  debugSwitchChassis(chassisId) {
+    const ch = CHASSIS_LIST.find((c) => c.id === chassisId);
+    if (!ch) return;
+    if (!this.meta.unlockedChassis.includes(ch.id)) {
+      this.meta.unlockedChassis.push(ch.id);
+    }
+    this.meta.selectedChassis = ch.id;
+    this.cb.onSaveMeta();
+
+    this.runStats.chassisId = ch.id;
+    this.runStats.chassis = ch;
+    this.runStats.cargoMassMult = ch.stats.cargoMassFactor;
+    this.runStats.lightLevel = Math.max(this.runStats.upgrades.light, ch.stats.bonusLight || 0);
+    if (ch.stats.bonusRadar) this.runStats.perks.radar = true;
+    this.lander.chassisId = ch.id;
+    this.syncLanderStats(true, 999);
+    this.audio.playUpgrade();
+    this.cb.onHudUpdate(this);
+  }
+
+  debugAdvanceSector() {
+    const nextSec = this.runStats.sector + 1;
+    this.loadSector(nextSec, false);
+    if (nextSec > this.meta.bestSector) {
+      this.meta.bestSector = nextSec;
+      this.cb.onSaveMeta();
+    }
+    if (this.contracts.length > 0) {
+      this.acceptContract(this.contracts[0].id, true);
+    }
+    this.mode = 'playing';
+    this.syncMusicState();
+    this.cb.onHudUpdate(this);
+    this.cb.onOverlayChange(null);
+    this.cb.onToast(`DEBUG: ADVANCED TO SECTOR ${nextSec}`, false);
+  }
+
+  debugUpgradeStat(upgradeId) {
+    const up = WORKSHOP_UPGRADES.find((u) => u.id === upgradeId);
+    if (!up) return;
+    if (up.getLevel(this.runStats) >= up.maxLevel) return;
+    up.buy(this.runStats);
+    this.syncLanderStats(up.id === 'fuel', up.id === 'hull' ? 25 : 0);
+    this.audio.playUpgrade();
+    this.cb.onHudUpdate(this);
+  }
+
+  debugMaxAllStats() {
+    for (const up of WORKSHOP_UPGRADES) {
+      while (up.getLevel(this.runStats) < up.maxLevel) {
+        up.buy(this.runStats);
+      }
+    }
+    this.syncLanderStats(true, 999);
+    this.audio.playUpgrade();
+    this.cb.onHudUpdate(this);
+  }
+
+  debugRefillAll() {
+    this.lander.fuel = this.lander.maxFuel;
+    this.lander.hull = this.lander.maxHull;
+    this.audio.playUpgrade();
+    this.cb.onHudUpdate(this);
+  }
+
+  debugAddCurrency() {
+    this.runStats.credits += 500;
+    this.meta.starCores += 20;
+    this.cb.onSaveMeta();
+    this.audio.playCrystal();
+    this.cb.onHudUpdate(this);
   }
 
   returnToTitle() {
@@ -330,7 +442,10 @@ export class GameEngine {
       this.refocusCamera();
     } else if (code === 'Escape' || code === 'KeyP') {
       if (this.mode === 'playing') this.pauseGame();
-      else if (this.mode === 'paused' || this.mode === 'base') this.resumeFromOverlay();
+      else if (this.mode === 'paused' || this.mode === 'base' || this.mode === 'debug') this.resumeFromOverlay();
+    } else if (code === 'F9' || code === 'Backquote') {
+      if (this.mode === 'debug') this.resumeFromOverlay();
+      else if (this.mode === 'playing' || this.mode === 'paused' || this.mode === 'base') this.openDebugMenu();
     } else if (code === 'KeyB' && this.mode === 'playing' && this.lander.landedPad?.isBase) {
       this.openBaseHangar();
     }
@@ -359,14 +474,9 @@ export class GameEngine {
     }
     const keyLeft = this.keys.has('ArrowLeft') || this.keys.has('KeyA');
     const keyRight = this.keys.has('ArrowRight') || this.keys.has('KeyD');
-    if (this.meta.settings.classicTorque) {
-      // In Classic mode, invert Left/Right keyboard keys so Left turns CCW (nose left) and Right turns CW (nose right)
-      if (keyLeft) r = true;
-      if (keyRight) l = true;
-    } else {
-      if (keyLeft) l = true;
-      if (keyRight) r = true;
-    }
+    // Keyboard arrows/A-D steer nose left (fires right pod) and nose right (fires left pod)
+    if (keyLeft) r = true;
+    if (keyRight) l = true;
     if (this.keys.has('ArrowUp') || this.keys.has('KeyW') || this.keys.has('Space')) {
       l = true;
       r = true;
@@ -413,6 +523,7 @@ export class GameEngine {
     }
 
     this.updateLanderPhysics(dt);
+    this.updateMeteorStorm(dt);
     this.updateCollectibles(dt);
     this.updateParticles(dt);
     this.updatePopups(dt);
@@ -479,79 +590,37 @@ export class GameEngine {
       }
     }
 
-    // Apply Controls: Intuitive Arcade Dual-Thruster (Default) vs Classic Torque
-    const classicMode = this.meta.settings.classicTorque;
+    // Classic 360° Dual-Thruster Physics:
+    // Left pod fires -> rotates CW; Right pod fires -> rotates CCW; Both -> full thrust along heading
     const gyro = 1 + this.runStats.gyroBonus;
     let thrustMag = 0;
-
-    if (!classicMode) {
-      // INTUITIVE MOBILE ARCADE MODE:
-      // Left touch -> Bank left + thrust up-left
-      // Right touch -> Bank right + thrust up-right
-      // Both -> Auto-level upright + full vertical thrust!
-      const maxBank = 0.56; // ~32 degrees
-      if (both) {
-        l.angVel += (-l.angle * 9.5 * gyro - l.angVel * 5.5) * dt;
-        thrustMag = 1.0;
-        l.leftFlame = 1.0;
-        l.rightFlame = 1.0;
-      } else if (left) {
-        const target = -maxBank;
-        l.angVel += ((target - l.angle) * 8.5 * gyro - l.angVel * 4.8) * dt;
-        thrustMag = 0.80;
-        l.leftFlame = 0.28;
-        l.rightFlame = 0.92;
-      } else if (right) {
-        const target = maxBank;
-        l.angVel += ((target - l.angle) * 8.5 * gyro - l.angVel * 4.8) * dt;
-        thrustMag = 0.80;
-        l.leftFlame = 0.92;
-        l.rightFlame = 0.28;
-      } else {
-        // Gentle passive upright stabilization when coasting
-        l.angVel += (-l.angle * 2.2 * gyro - l.angVel * 3.4) * dt;
-        l.leftFlame = 0;
-        l.rightFlame = 0;
-      }
+    const torque = ch.turnRate * 1.9 * gyro;
+    if (both) {
+      l.angVel *= Math.pow(0.18, dt);
+      thrustMag = 1.0;
+      l.leftFlame = 1.0;
+      l.rightFlame = 1.0;
+    } else if (left) {
+      l.angVel += torque * dt;
+      thrustMag = 0.76;
+      l.leftFlame = 0.95;
+      l.rightFlame = 0;
+    } else if (right) {
+      l.angVel -= torque * dt;
+      thrustMag = 0.76;
+      l.leftFlame = 0;
+      l.rightFlame = 0.95;
     } else {
-      // CLASSIC TORQUE MODE:
-      // Left touch -> fires Left pod (pushes CW / right)
-      // Right touch -> fires Right pod (pushes CCW / left)
-      // Both -> full thrust straight along heading
-      const torque = ch.turnRate * 1.9 * gyro;
-      if (both) {
-        l.angVel *= Math.pow(0.18, dt);
-        thrustMag = 1.0;
-        l.leftFlame = 1.0;
-        l.rightFlame = 1.0;
-      } else if (left) {
-        l.angVel += torque * dt;
-        thrustMag = 0.76;
-        l.leftFlame = 0.95;
-        l.rightFlame = 0;
-      } else if (right) {
-        l.angVel -= torque * dt;
-        thrustMag = 0.76;
-        l.leftFlame = 0;
-        l.rightFlame = 0.95;
-      } else {
-        l.angVel *= Math.pow(0.45, dt);
-        l.leftFlame = 0;
-        l.rightFlame = 0;
-      }
+      l.angVel *= Math.pow(0.45, dt);
+      l.leftFlame = 0;
+      l.rightFlame = 0;
     }
 
-    // Clamp angular velocity; allow full 360° rotation in Classic mode!
+    // Full 360° rotation!
     l.angVel = Math.max(-5.2, Math.min(5.2, l.angVel));
     l.angle += l.angVel * dt;
-    if (classicMode) {
-      while (l.angle > Math.PI) l.angle -= Math.PI * 2;
-      while (l.angle < -Math.PI) l.angle += Math.PI * 2;
-    } else {
-      const maxTilt = 0.72;
-      if (l.angle > maxTilt) { l.angle = maxTilt; l.angVel = Math.min(0, l.angVel); }
-      if (l.angle < -maxTilt) { l.angle = -maxTilt; l.angVel = Math.max(0, l.angVel); }
-    }
+    while (l.angle > Math.PI) l.angle -= Math.PI * 2;
+    while (l.angle < -Math.PI) l.angle += Math.PI * 2;
 
     // Apply thrust force + burn fuel + spawn exhaust particles
     if (thrustMag > 0) {
@@ -863,6 +932,112 @@ export class GameEngine {
         this.cb.onOverlayChange('gameover');
       }
     }, 850);
+  }
+
+  updateMeteorStorm(dt) {
+    const st = this.meteorStorm;
+    const l = this.lander;
+
+    if (st.phase === 'idle') {
+      st.timer -= dt;
+      if (st.timer <= 0) {
+        this.triggerMeteorStorm(false);
+      }
+    } else if (st.phase === 'warning') {
+      st.timer -= dt;
+      if (st.timer <= 0) {
+        st.phase = 'active';
+        st.timer = 13 + Math.min(7, this.runStats.sector * 1.4);
+        st.spawnAcc = 0;
+      }
+    } else if (st.phase === 'active') {
+      st.timer -= dt;
+      st.spawnAcc += dt;
+      const interval = Math.max(0.22, 0.42 - this.runStats.sector * 0.03);
+      if (st.spawnAcc >= interval) {
+        st.spawnAcc = 0;
+        const focusX = this.camera.freeLook ? this.camera.x : l.x;
+        const spawnX = focusX + (Math.random() - 0.5) * 440 - st.dir * 120;
+        this.meteors.push({
+          x: spawnX,
+          y: -16 - Math.random() * 24,
+          vx: st.dir * (56 + Math.random() * 34),
+          vy: 108 + Math.random() * 48,
+          r: 3.2 + Math.random() * 2.2,
+          rot: Math.random() * Math.PI * 2,
+          rotSpd: (Math.random() - 0.5) * 8
+        });
+      }
+      if (st.timer <= 0) {
+        st.phase = 'idle';
+        st.timer = Math.max(32, 62 - this.runStats.sector * 4) + Math.random() * 32;
+        this.cb.onToast('METEOR STORM PASSED — SKIES CLEAR', false);
+      }
+    }
+
+    // Update falling meteors (trail embers, collide with terrain for cave shelter, collide with lander)
+    for (let i = this.meteors.length - 1; i >= 0; i--) {
+      const m = this.meteors[i];
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      m.rot += m.rotSpd * dt;
+
+      if (Math.random() < 0.65) {
+        this.particles.push({
+          x: m.x - m.vx * 0.02,
+          y: m.y - m.vy * 0.02,
+          vx: -m.vx * 0.15 + (Math.random() - 0.5) * 18,
+          vy: -m.vy * 0.15 + (Math.random() - 0.5) * 18,
+          life: 0.25 + Math.random() * 0.18,
+          maxLife: 0.43,
+          size: 1.6,
+          color: Math.random() < 0.5 ? '#ff2e97' : '#ffcf54'
+        });
+      }
+
+      // Check hit against airborne/outpost lander (Base pad has protective dome shield; otherwise INSTA-KILL!)
+      if (!l.crashed && !l.landedPad?.isBase) {
+        const dist = Math.hypot(m.x - l.x, m.y - l.y);
+        if (dist < m.r + l.radius + 1) {
+          l.hull = 0;
+          this.spawnSparkBurst(m.x, m.y, '#ff2e97', 24);
+          this.spawnSparkBurst(m.x, m.y, '#ffcf54', 18);
+          this.spawnSparkBurst(m.x, m.y, '#00f5ff', 14);
+          this.meteors.splice(i, 1);
+          this.triggerGameOver('OBLITERATED BY METEOR');
+          this.cb.onHudUpdate(this);
+          continue;
+        }
+      }
+
+      // Check solid terrain collision (caves & cliff overhangs shield you!)
+      const tx = Math.floor(m.x / TILE_SIZE);
+      const ty = Math.floor(m.y / TILE_SIZE);
+      if (tx >= 0 && tx < this.world.cols && ty >= 0 && ty < this.world.rows) {
+        if (this.world.getTile(tx, ty) !== TILE.AIR) {
+          this.spawnSparkBurst(m.x, m.y, '#ff59a3', 10);
+          this.spawnSparkBurst(m.x, m.y, '#ffcf54', 7);
+          const dCam = Math.hypot(m.x - this.camera.x, m.y - this.camera.y);
+          if (dCam < 220) {
+            this.shake = Math.max(this.shake, 2.2);
+            this.audio.playMeteorImpact();
+          }
+          this.meteors.splice(i, 1);
+          continue;
+        }
+      }
+
+      // Splash into ocean or fall off bottom
+      if (m.y >= this.world.seaLevelPx && (m.x < 16 * TILE_SIZE || m.x > this.world.widthPx - 16 * TILE_SIZE)) {
+        this.spawnSparkBurst(m.x, this.world.seaLevelPx, '#00f5ff', 8);
+        this.meteors.splice(i, 1);
+        continue;
+      }
+
+      if (m.y > this.world.heightPx + 40) {
+        this.meteors.splice(i, 1);
+      }
+    }
   }
 
   updateCollectibles(dt) {

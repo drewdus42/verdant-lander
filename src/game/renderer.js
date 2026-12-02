@@ -20,8 +20,8 @@ export class PixelRenderer {
     this.lightCanvas = document.createElement('canvas');
     this.lctx = this.lightCanvas.getContext('2d');
 
-    this.terrainCanvas = null;
-    this.terrainScale = 2;
+    // Pre-computed lightweight vector terrain metadata (rendered live at native DPI for infinite zoom crispness!)
+    this.terrainCache = null;
 
     this.cssW = 800;
     this.cssH = 600;
@@ -71,22 +71,92 @@ export class PixelRenderer {
     this.lctx.imageSmoothingEnabled = true;
   }
 
-  // Bake high-DPI Synthwave vector terrain: cosmic violet cliffs, neon-emerald turf, and glowing cyan/magenta crystals
+  // Precompute lightweight row runs & exposed edge tile lists so terrain renders LIVE in pure native-DPI vector at 60 FPS!
   bakeWorldTerrain(world) {
-    // Keep baked canvas crisp while staying safely inside 4096px mobile GPU texture limits on giant high-sector maps!
-    const maxDim = Math.max(world.widthPx, world.heightPx);
-    const scale = Math.min(this.terrainScale, 3800 / Math.max(1, maxDim));
-    const c = document.createElement('canvas');
-    c.width = Math.round(world.widthPx * scale);
-    c.height = Math.round(world.heightPx * scale);
-    const ctx = c.getContext('2d');
-    ctx.imageSmoothingEnabled = true;
-    ctx.scale(scale, scale);
-
     const { cols, rows, getTile } = world;
     const S = TILE_SIZE;
+    const seaTile = Math.round(world.seaLevelPx / S);
 
-    // 1. Deep Cosmic-Violet Surface Cliffs & Obsidian Cave Gradients
+    // 1. Horizontal run-length merged solid spans per row (drastically reduces draw calls while staying 100% vector!)
+    const rowRuns = new Array(rows);
+    const exposedEdges = [];
+
+    for (let ty = 0; ty < rows; ty++) {
+      const runs = [];
+      let runType = 0;
+      let runStart = 0;
+
+      for (let tx = 0; tx <= cols; tx++) {
+        const raw = tx < cols ? getTile(tx, ty) : TILE.AIR;
+        const fillType = raw === TILE.AIR || raw === TILE.PAD ? 0 : raw;
+
+        if (fillType !== runType) {
+          if (runType !== 0) {
+            runs.push({ type: runType, x0: runStart * S, x1: tx * S });
+          }
+          runType = fillType;
+          runStart = tx;
+        }
+
+        if (tx < cols && raw !== TILE.AIR && raw !== TILE.PAD) {
+          const above = getTile(tx, ty - 1);
+          const below = getTile(tx, ty + 1);
+          const left = getTile(tx - 1, ty);
+          const right = getTile(tx + 1, ty);
+          const isExposed =
+            raw === TILE.CAVE_CRYSTAL ||
+            above === TILE.AIR ||
+            below === TILE.AIR ||
+            left === TILE.AIR ||
+            right === TILE.AIR;
+          if (isExposed) {
+            exposedEdges.push({
+              tx,
+              ty,
+              px: tx * S,
+              py: ty * S,
+              t: raw,
+              aboveAir: above === TILE.AIR,
+              belowAir: below === TILE.AIR,
+              leftAir: left === TILE.AIR,
+              rightAir: right === TILE.AIR,
+              underwater: ty >= seaTile,
+              h: hash2d(tx, ty)
+            });
+          }
+        }
+      }
+      rowRuns[ty] = runs;
+    }
+
+    // 2. Precompute cave rock geometric facets once per sector
+    const facets = [];
+    const facetCount = Math.round(130 * (cols / 192) * (rows / 124));
+    for (let i = 0; i < facetCount; i++) {
+      facets.push({
+        fx: hash2d(i, 11) * world.widthPx,
+        fy: (56 + hash2d(i, 23) * (rows - 56)) * S,
+        fw: 22 + hash2d(i, 37) * 44,
+        fh: 14 + hash2d(i, 41) * 32,
+        alt: i % 2 === 0
+      });
+    }
+
+    this.terrainCache = { rowRuns, exposedEdges, facets, cols, rows };
+  }
+
+  // Render visible terrain LIVE in native high-DPI vector — razor-sharp at EVERY zoom level!
+  drawVectorTerrain(ctx, world, camX, camY, viewW, viewH) {
+    const cache = this.terrainCache;
+    if (!cache) return;
+    const S = TILE_SIZE;
+    const { cols, rows, rowRuns, exposedEdges, facets } = cache;
+
+    const minTy = Math.max(0, Math.floor(camY / S) - 1);
+    const maxTy = Math.min(rows - 1, Math.ceil((camY + viewH) / S) + 1);
+    const minX = camX - 16;
+    const maxX = camX + viewW + 16;
+
     const surfGrad = ctx.createLinearGradient(0, 20 * S, 0, 68 * S);
     surfGrad.addColorStop(0, '#3b1763');
     surfGrad.addColorStop(0.42, '#240d45');
@@ -107,221 +177,209 @@ export class PixelRenderer {
     beachGrad.addColorStop(0.5, '#cc7678');
     beachGrad.addColorStop(1, '#58255c');
 
-    for (let ty = 0; ty < rows; ty++) {
-      for (let tx = 0; tx < cols; tx++) {
-        const t = getTile(tx, ty);
-        if (t === TILE.AIR || t === TILE.PAD) continue;
+    // 1. Solid rock horizontal runs + build clip path for interior synthwave strata/grid
+    ctx.save();
+    const solidPath = new Path2D();
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      const runs = rowRuns[ty];
+      const py = ty * S;
+      for (let i = 0; i < runs.length; i++) {
+        const r = runs[i];
+        if (r.x1 < minX || r.x0 > maxX) continue;
+        const sx = Math.max(minX, r.x0);
+        const ex = Math.min(maxX, r.x1);
+        const rw = ex - sx;
+        if (rw <= 0) continue;
 
-        const px = tx * S;
-        const py = ty * S;
-        const above = getTile(tx, ty - 1);
-        const below = getTile(tx, ty + 1);
-        const left = getTile(tx - 1, ty);
-        const right = getTile(tx + 1, ty);
+        if (r.type === TILE.SURFACE_ROCK) ctx.fillStyle = surfGrad;
+        else if (r.type === TILE.BEACH) ctx.fillStyle = beachGrad;
+        else if (r.type === TILE.CAVE_FLOOR) ctx.fillStyle = floorGrad;
+        else if (r.type === TILE.CAVE_CRYSTAL) ctx.fillStyle = '#5c1aa8';
+        else ctx.fillStyle = caveGrad;
 
-        const rTL = above === TILE.AIR && left === TILE.AIR ? 3.2 : 0;
-        const rTR = above === TILE.AIR && right === TILE.AIR ? 3.2 : 0;
-        const rBR = below === TILE.AIR && right === TILE.AIR ? 3.2 : 0;
-        const rBL = below === TILE.AIR && left === TILE.AIR ? 3.2 : 0;
-
-        if (t === TILE.SURFACE_ROCK) {
-          ctx.fillStyle = surfGrad;
-        } else if (t === TILE.BEACH) {
-          ctx.fillStyle = beachGrad;
-        } else if (t === TILE.CAVE_FLOOR) {
-          ctx.fillStyle = floorGrad;
-        } else if (t === TILE.CAVE_CRYSTAL) {
-          ctx.fillStyle = '#5c1aa8';
-        } else {
-          ctx.fillStyle = caveGrad;
+        // Slight 0.25 overlap prevents hairline anti-aliasing seams between rows
+        ctx.fillRect(sx - 0.15, py - 0.15, rw + 0.3, S + 0.3);
+        if (r.type !== TILE.BEACH) {
+          solidPath.rect(sx, py, rw, S + 0.25);
         }
+      }
+    }
 
+    // 2. Etched Synthwave Grid, Flowing Ultraviolet Strata & Cave Facets clipped strictly inside solid rock!
+    ctx.save();
+    ctx.clip(solidPath);
+
+    ctx.strokeStyle = 'rgba(255, 46, 151, 0.09)';
+    ctx.lineWidth = 0.55;
+    const gridStartY = Math.max(24 * S, Math.floor(camY / 16) * 16);
+    const gridEndY = Math.min(rows * S, camY + viewH + 16);
+    ctx.beginPath();
+    for (let y = gridStartY; y <= gridEndY; y += 16) {
+      ctx.moveTo(minX, y);
+      ctx.lineTo(maxX, y);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(0, 245, 255, 0.055)';
+    const gridStartX = Math.max(0, Math.floor(minX / 24) * 24);
+    const gridEndX = Math.min(world.widthPx, maxX);
+    ctx.beginPath();
+    for (let x = gridStartX; x <= gridEndX; x += 24) {
+      ctx.moveTo(x, gridStartY);
+      ctx.lineTo(x, gridEndY);
+    }
+    ctx.stroke();
+
+    // Flowing ultraviolet & magenta geological strata ribbons
+    if (camY < 74 * S) {
+      const xStart = Math.max(0, Math.floor(minX / 48) * 48);
+      const xEnd = Math.min(world.widthPx, Math.ceil(maxX / 48) * 48);
+      for (let band = 0; band < 9; band++) {
+        const baseY = (28 + band * 4.5) * S;
+        if (baseY + 34 < camY || baseY - 22 > camY + viewH) continue;
+        ctx.fillStyle = band % 2 === 0 ? 'rgba(180, 56, 235, 0.16)' : 'rgba(255, 46, 151, 0.11)';
         ctx.beginPath();
-        ctx.roundRect(px - 0.3, py - 0.3, S + 0.6, S + 0.6, [rTL, rTR, rBR, rBL]);
+        ctx.moveTo(xStart, baseY + 18);
+        for (let x = xStart; x <= xEnd; x += 48) {
+          const wy = baseY + Math.sin(x * 0.014 + band * 1.3) * 14 + Math.cos(x * 0.03 + band) * 5;
+          ctx.lineTo(x, wy);
+        }
+        ctx.lineTo(xEnd, baseY + 18);
+        ctx.closePath();
         ctx.fill();
       }
     }
 
-    // 2. Synthwave Neon Strata Ribbons & Subtle Outrun Wireframe Grid inside solid rock!
-    ctx.save();
-    ctx.globalCompositeOperation = 'source-atop';
-
-    // Subtle synthwave horizontal & vertical gridlines etched softly into dark cliff faces
-    ctx.strokeStyle = 'rgba(255, 46, 151, 0.08)';
-    ctx.lineWidth = 0.6;
-    for (let y = 24 * S; y < rows * S; y += 16) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(world.widthPx, y);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = 'rgba(0, 245, 255, 0.05)';
-    for (let x = 0; x < world.widthPx; x += 24) {
-      ctx.beginPath();
-      ctx.moveTo(x, 24 * S);
-      ctx.lineTo(x, rows * S);
-      ctx.stroke();
-    }
-
-    // Flowing ultraviolet & magenta geological strata waves
-    for (let band = 0; band < 9; band++) {
-      const baseY = (28 + band * 4.5) * S;
-      ctx.fillStyle = band % 2 === 0 ? 'rgba(180, 56, 235, 0.16)' : 'rgba(255, 46, 151, 0.11)';
-      ctx.beginPath();
-      ctx.moveTo(0, baseY);
-      for (let x = 0; x <= world.widthPx; x += 48) {
-        const wy = baseY + Math.sin(x * 0.014 + band * 1.3) * 14 + Math.cos(x * 0.03 + band) * 5;
-        ctx.lineTo(x, wy);
+    // Geometric neon cave facets
+    if (camY + viewH > 54 * S) {
+      for (let i = 0; i < facets.length; i++) {
+        const f = facets[i];
+        if (f.fx + f.fw < minX || f.fx - f.fw > maxX || f.fy + f.fh < camY || f.fy - f.fh > camY + viewH) continue;
+        ctx.fillStyle = f.alt ? 'rgba(128, 36, 214, 0.15)' : 'rgba(0, 220, 255, 0.07)';
+        ctx.beginPath();
+        ctx.moveTo(f.fx, f.fy);
+        ctx.lineTo(f.fx + f.fw, f.fy - f.fh * 0.3);
+        ctx.lineTo(f.fx + f.fw * 0.8, f.fy + f.fh);
+        ctx.lineTo(f.fx - f.fw * 0.2, f.fy + f.fh * 0.7);
+        ctx.closePath();
+        ctx.fill();
       }
-      ctx.lineTo(world.widthPx, baseY + 18);
-      ctx.lineTo(0, baseY + 18);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Geometric neon-tinted cave facets scaled to map area
-    const facetCount = Math.round(140 * (cols / 192) * (rows / 124));
-    for (let i = 0; i < facetCount; i++) {
-      const fx = hash2d(i, 11) * world.widthPx;
-      const fy = (56 + hash2d(i, 23) * (rows - 56)) * S;
-      const fw = 22 + hash2d(i, 37) * 44;
-      const fh = 14 + hash2d(i, 41) * 32;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(128, 36, 214, 0.15)' : 'rgba(0, 220, 255, 0.07)';
-      ctx.beginPath();
-      ctx.moveTo(fx, fy);
-      ctx.lineTo(fx + fw, fy - fh * 0.3);
-      ctx.lineTo(fx + fw * 0.8, fy + fh);
-      ctx.lineTo(fx - fw * 0.2, fy + fh * 0.7);
-      ctx.closePath();
-      ctx.fill();
     }
     ctx.restore();
 
-    // 3. Exposed Neon Rim Bevels, Bioluminescent Synth-Emerald Turf, Faceted Neon Crystals & Vines
-    for (let ty = 0; ty < rows; ty++) {
-      for (let tx = 0; tx < cols; tx++) {
-        const t = getTile(tx, ty);
-        if (t === TILE.AIR) continue;
-        const px = tx * S;
-        const py = ty * S;
-        const above = getTile(tx, ty - 1);
-        const below = getTile(tx, ty + 1);
-        const left = getTile(tx - 1, ty);
-        const right = getTile(tx + 1, ty);
-        const h = hash2d(tx, ty);
+    // 3. Exposed Edge Highlights, Laser-Mint Turf Caps, Beach Rims, Faceted Crystals & Ceiling Vines (Pure Native Vector!)
+    const minY = camY - 18;
+    const maxY = camY + viewH + 18;
+    for (let i = 0; i < exposedEdges.length; i++) {
+      const e = exposedEdges[i];
+      if (e.px < minX || e.px > maxX || e.py < minY || e.py > maxY) continue;
+      const { px, py, t, aboveAir, belowAir, leftAir, rightAir, underwater, h, tx, ty } = e;
 
-        if (t === TILE.SURFACE_ROCK) {
-          // Neon sunset-magenta / cyan rim lighting on exposed cliff edges!
-          if (left === TILE.AIR) {
-            ctx.fillStyle = 'rgba(255, 66, 179, 0.65)';
-            ctx.fillRect(px, py, 2.0, S);
-          }
-          if (right === TILE.AIR) {
-            ctx.fillStyle = 'rgba(0, 235, 255, 0.42)';
-            ctx.fillRect(px + S - 1.8, py, 1.8, S);
-          }
-
-          // Bioluminescent Synth-Emerald Turf Cap!
-          if (above === TILE.AIR) {
-            ctx.fillStyle = 'rgba(8, 2, 22, 0.55)';
-            ctx.beginPath();
-            ctx.roundRect(px - 0.5, py + 2.4, S + 1, 2.8, 1.4);
-            ctx.fill();
-
-            const tg = ctx.createLinearGradient(px, py - 1, px, py + 4);
-            tg.addColorStop(0, '#7dffdf');
-            tg.addColorStop(0.45, '#00e6a8');
-            tg.addColorStop(1, '#08636b');
-            ctx.fillStyle = tg;
-            ctx.beginPath();
-            ctx.roundRect(px - 0.6, py - 0.8, S + 1.2, 3.8 + (h > 0.5 ? 1.0 : 0), 1.8);
-            ctx.fill();
-
-            ctx.fillStyle = 'rgba(210, 255, 245, 0.78)';
-            ctx.beginPath();
-            ctx.roundRect(px, py - 0.8, S, 1.1, 0.5);
-            ctx.fill();
-          }
-        } else if (t === TILE.BEACH && above === TILE.AIR) {
-          // Warm sunset-lit synthwave sandy beach rim (softly cooler/deeper when submerged underwater!)
-          const underwater = ty >= Math.round(world.seaLevelPx / S);
-          const sg = ctx.createLinearGradient(px, py - 1, px, py + 3.5);
-          if (underwater) {
-            sg.addColorStop(0, '#c48ea6');
-            sg.addColorStop(0.55, '#8a4c78');
-            sg.addColorStop(1, '#4a2159');
-          } else {
-            sg.addColorStop(0, '#ffe4a8');
-            sg.addColorStop(0.55, '#f29e7e');
-            sg.addColorStop(1, '#9e4369');
-          }
-          ctx.fillStyle = sg;
+      if (t === TILE.SURFACE_ROCK) {
+        if (leftAir) {
+          ctx.fillStyle = 'rgba(255, 66, 179, 0.68)';
+          ctx.fillRect(px, py, 2.0, S);
+        }
+        if (rightAir) {
+          ctx.fillStyle = 'rgba(0, 235, 255, 0.45)';
+          ctx.fillRect(px + S - 1.8, py, 1.8, S);
+        }
+        if (aboveAir) {
+          ctx.fillStyle = 'rgba(8, 2, 22, 0.55)';
           ctx.beginPath();
-          ctx.roundRect(px - 0.5, py - 0.6, S + 1, 3.2, 1.5);
-          ctx.fill();
-        } else if (t === TILE.CAVE_CRYSTAL) {
-          // Electric Cyan & Hot Magenta Faceted Crystal Prisms!
-          const isMagenta = (tx + ty) % 3 === 0;
-          const cg = ctx.createLinearGradient(px, py, px + S, py + S);
-          cg.addColorStop(0, isMagenta ? '#ffb8f0' : '#a8fbff');
-          cg.addColorStop(0.5, isMagenta ? '#ff2e97' : '#00d9ff');
-          cg.addColorStop(1, '#3c1078');
-          ctx.fillStyle = cg;
-          ctx.beginPath();
-          ctx.roundRect(px, py, S, S, 1.4);
+          ctx.roundRect(px - 0.5, py + 2.4, S + 1, 2.8, 1.4);
           ctx.fill();
 
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+          const tg = ctx.createLinearGradient(px, py - 1, px, py + 4);
+          tg.addColorStop(0, '#7dffdf');
+          tg.addColorStop(0.45, '#00e6a8');
+          tg.addColorStop(1, '#08636b');
+          ctx.fillStyle = tg;
           ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(px + S * 0.72, py);
-          ctx.lineTo(px + S * 0.28, py + S);
-          ctx.lineTo(px, py + S);
-          ctx.closePath();
+          ctx.roundRect(px - 0.6, py - 0.8, S + 1.2, 3.8 + (h > 0.5 ? 1.0 : 0), 1.8);
           ctx.fill();
 
-          if (above === TILE.AIR) {
-            const mg = ctx.createLinearGradient(px, py - 1, px, py + 3);
-            mg.addColorStop(0, '#7dffdf');
-            mg.addColorStop(1, '#00998a');
-            ctx.fillStyle = mg;
-            ctx.beginPath();
-            ctx.roundRect(px - 0.5, py - 0.8, S + 1, 3.2, 1.6);
-            ctx.fill();
-          }
-        } else if (t === TILE.CAVE_FLOOR && above === TILE.AIR) {
-          const mg = ctx.createLinearGradient(px, py - 1, px, py + 3.5);
-          mg.addColorStop(0, '#70ffdc');
-          mg.addColorStop(0.5, '#00d4a4');
-          mg.addColorStop(1, '#123e66');
+          ctx.fillStyle = 'rgba(210, 255, 245, 0.8)';
+          ctx.beginPath();
+          ctx.roundRect(px, py - 0.8, S, 1.1, 0.5);
+          ctx.fill();
+        }
+      } else if (t === TILE.BEACH && aboveAir) {
+        const sg = ctx.createLinearGradient(px, py - 1, px, py + 3.5);
+        if (underwater) {
+          sg.addColorStop(0, '#c48ea6');
+          sg.addColorStop(0.55, '#8a4c78');
+          sg.addColorStop(1, '#4a2159');
+        } else {
+          sg.addColorStop(0, '#ffe4a8');
+          sg.addColorStop(0.55, '#f29e7e');
+          sg.addColorStop(1, '#9e4369');
+        }
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.roundRect(px - 0.5, py - 0.6, S + 1, 3.2, 1.5);
+        ctx.fill();
+      } else if (t === TILE.CAVE_CRYSTAL) {
+        const isMagenta = (tx + ty) % 3 === 0;
+        const cg = ctx.createLinearGradient(px, py, px + S, py + S);
+        cg.addColorStop(0, isMagenta ? '#ffb8f0' : '#a8fbff');
+        cg.addColorStop(0.5, isMagenta ? '#ff2e97' : '#00d9ff');
+        cg.addColorStop(1, '#3c1078');
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.roundRect(px, py, S, S, 1.4);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.44)';
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + S * 0.72, py);
+        ctx.lineTo(px + S * 0.28, py + S);
+        ctx.lineTo(px, py + S);
+        ctx.closePath();
+        ctx.fill();
+
+        if (aboveAir) {
+          const mg = ctx.createLinearGradient(px, py - 1, px, py + 3);
+          mg.addColorStop(0, '#7dffdf');
+          mg.addColorStop(1, '#00998a');
           ctx.fillStyle = mg;
           ctx.beginPath();
-          ctx.roundRect(px - 0.6, py - 0.6, S + 1.2, 3.4, 1.6);
+          ctx.roundRect(px - 0.5, py - 0.8, S + 1, 3.2, 1.6);
           ctx.fill();
-        } else if (t === TILE.CAVE_ROCK && below === TILE.AIR) {
-          // Glowing synth-teal & violet draped cave vines
-          ctx.fillStyle = '#182459';
+        }
+      } else if (t === TILE.CAVE_FLOOR && aboveAir) {
+        const mg = ctx.createLinearGradient(px, py - 1, px, py + 3.5);
+        mg.addColorStop(0, '#70ffdc');
+        mg.addColorStop(0.5, '#00d4a4');
+        mg.addColorStop(1, '#123e66');
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.roundRect(px - 0.6, py - 0.6, S + 1.2, 3.4, 1.6);
+        ctx.fill();
+      } else if (t === TILE.CAVE_ROCK && belowAir) {
+        ctx.fillStyle = '#182459';
+        ctx.beginPath();
+        ctx.arc(px + S * 0.5, py + S - 0.5, 4.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#00c4a7';
+        ctx.beginPath();
+        ctx.arc(px + S * 0.35, py + S - 1.2, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+        if (h > 0.65) {
+          ctx.strokeStyle = h > 0.82 ? '#ff42b3' : '#00e6b4';
+          ctx.lineWidth = 1.05;
           ctx.beginPath();
-          ctx.arc(px + S * 0.5, py + S - 0.5, 4.6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#00c4a7';
-          ctx.beginPath();
-          ctx.arc(px + S * 0.35, py + S - 1.2, 2.6, 0, Math.PI * 2);
-          ctx.fill();
-          if (h > 0.65) {
-            ctx.strokeStyle = h > 0.82 ? '#ff42b3' : '#00e6b4';
-            ctx.lineWidth = 1.05;
-            ctx.beginPath();
-            ctx.moveTo(px + 4, py + S);
-            ctx.quadraticCurveTo(px + 2, py + S + 5, px + 4.5, py + S + 9 + h * 4);
-            ctx.stroke();
-          }
+          ctx.moveTo(px + 4, py + S);
+          ctx.quadraticCurveTo(px + 2, py + S + 5, px + 4.5, py + S + 9 + h * 4);
+          ctx.stroke();
         }
       }
     }
 
-    // 4. Sleek Cyber-Chrome Landing Pads with Neon Cyan Trim & Magenta/Gold Hazard Chevrons
+    // 4. Sleek Cyber-Chrome Landing Pads drawn LIVE in pure native vector (zero blur at any zoom!)
     for (const pad of world.pads) {
+      if (pad.rightPx < minX - 8 || pad.leftPx > maxX + 8 || pad.y < minY - 12 || pad.y > maxY + 12) continue;
       const px = pad.leftPx;
       const py = pad.y;
       const pw = pad.widthPx;
@@ -340,11 +398,9 @@ export class PixelRenderer {
       ctx.roundRect(px - 1.5, py - 0.5, pw + 3, 5.2, 1.8);
       ctx.fill();
 
-      // Glowing laser-cyan top edge rail
       ctx.fillStyle = pad.isBase ? '#00ffaa' : '#00f5ff';
       ctx.fillRect(px, py - 0.6, pw, 1.1);
 
-      // Diagonal hot-magenta & dark-violet hazard stripes
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(px + 1, py + 4.2, pw - 2, 2.4, 0.8);
@@ -364,7 +420,7 @@ export class PixelRenderer {
       ctx.restore();
     }
 
-    this.terrainCanvas = c;
+    ctx.restore();
   }
 
   render(state) {
@@ -403,14 +459,16 @@ export class PixelRenderer {
     // Infinite Shimmering Synthwave Ocean (always visible whenever sea level is in view!)
     this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, false);
 
-    if (this.terrainCanvas) {
-      ctx.drawImage(this.terrainCanvas, 0, 0, world.widthPx, world.heightPx);
-    }
+    // Live Native-DPI Vector Terrain & Landing Pads (infinitely sharp at any zoom!)
+    this.drawVectorTerrain(ctx, world, camX, camY, viewW, viewH);
 
     this.drawProps(ctx, world, camX, camY, viewW, viewH, time);
     this.drawPads(ctx, world, camX, camY, viewW, viewH, time, activeMission);
     this.drawCollectibles(ctx, world, camX, camY, viewW, viewH, time);
     this.drawParticles(ctx, particles);
+    if (state.meteors && state.meteors.length > 0) {
+      this.drawMeteors(ctx, state.meteors);
+    }
 
     if (!lander.crashed) {
       this.drawLander(ctx, lander, time, activeMission);
@@ -975,6 +1033,64 @@ export class PixelRenderer {
     ctx.restore();
   }
 
+  drawMeteors(ctx, meteors) {
+    for (let i = 0; i < meteors.length; i++) {
+      const m = meteors[i];
+      const spd = Math.hypot(m.vx, m.vy) || 1;
+      const dx = -m.vx / spd;
+      const dy = -m.vy / spd;
+      const tailLen = m.r * 7.5;
+
+      ctx.save();
+      // Fiery Synthwave tail (hot magenta -> sunset gold -> white-hot)
+      const tailG = ctx.createLinearGradient(m.x, m.y, m.x + dx * tailLen, m.y + dy * tailLen);
+      tailG.addColorStop(0, 'rgba(255, 248, 210, 0.95)');
+      tailG.addColorStop(0.28, 'rgba(255, 196, 64, 0.85)');
+      tailG.addColorStop(0.62, 'rgba(255, 46, 151, 0.55)');
+      tailG.addColorStop(1, 'rgba(130, 18, 180, 0)');
+      ctx.strokeStyle = tailG;
+      ctx.lineWidth = m.r * 1.9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(m.x, m.y);
+      ctx.lineTo(m.x + dx * tailLen, m.y + dy * tailLen);
+      ctx.stroke();
+
+      // Radiant impact bloom around meteor head
+      const bloom = ctx.createRadialGradient(m.x, m.y, m.r * 0.2, m.x, m.y, m.r * 3.2);
+      bloom.addColorStop(0, 'rgba(255, 240, 180, 0.78)');
+      bloom.addColorStop(0.5, 'rgba(255, 46, 151, 0.35)');
+      bloom.addColorStop(1, 'rgba(255, 46, 151, 0)');
+      ctx.fillStyle = bloom;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r * 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Faceted glowing meteor rock core
+      ctx.translate(m.x, m.y);
+      ctx.rotate(m.rot);
+      ctx.fillStyle = '#331047';
+      ctx.strokeStyle = '#ffcf54';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-m.r, -m.r * 0.35);
+      ctx.lineTo(-m.r * 0.3, -m.r);
+      ctx.lineTo(m.r * 0.85, -m.r * 0.6);
+      ctx.lineTo(m.r, m.r * 0.4);
+      ctx.lineTo(m.r * 0.2, m.r);
+      ctx.lineTo(-m.r * 0.8, m.r * 0.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#fff5c2';
+      ctx.beginPath();
+      ctx.arc(0, 0, m.r * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   drawParticles(ctx, particles) {
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
@@ -1116,8 +1232,25 @@ export class PixelRenderer {
   }
 
   drawVectorHUD(ctx, w, h, state, camX, camY, worldToCss) {
-    const { lander, activeMission, world, time, runStats, camera } = state;
+    const { lander, activeMission, world, time, runStats, camera, meteorStorm } = state;
     const zoom = camera.zoom || 1.0;
+
+    // Dramatic pulsing atmospheric magenta-red rim alert during meteor storms!
+    if (meteorStorm && (meteorStorm.phase === 'warning' || meteorStorm.phase === 'active')) {
+      const pulse = 0.5 + 0.5 * Math.sin(time * (meteorStorm.phase === 'warning' ? 10 : 5));
+      ctx.save();
+      const rim = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.3, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+      rim.addColorStop(0, 'rgba(255, 36, 110, 0)');
+      rim.addColorStop(1, `rgba(255, 36, 110, ${(0.08 + pulse * 0.12).toFixed(3)})`);
+      ctx.fillStyle = rim;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+
+      const stormText = meteorStorm.phase === 'warning'
+        ? `☄ METEOR STORM IN ${Math.ceil(meteorStorm.timer)}S`
+        : `☄ METEOR STORM · ${Math.ceil(meteorStorm.timer)}S`;
+      this.drawHudText(ctx, stormText, w * 0.5, h - 42, pulse > 0.5 ? '#ffcf54' : '#ff3864', 'center', 12);
+    }
 
     // 1. Sleek Top-Middle Telemetry Pod (Fuel, Hull, Touchdown Status)
     // On wide landscape/foldable screens, sits right at top-center between left & right HUD pills;

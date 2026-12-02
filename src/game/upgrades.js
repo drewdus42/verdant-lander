@@ -284,7 +284,6 @@ export function loadMetaSave() {
         unlockedChassis: unlocked,
         selectedChassis: selected,
         settings: {
-          classicTorque: Boolean(parsed.settings?.classicTorque),
           muted: Boolean(parsed.settings?.muted),
           musicVol: typeof parsed.settings?.musicVol === 'number'
             ? parsed.settings.musicVol
@@ -305,7 +304,6 @@ export function loadMetaSave() {
     unlockedChassis: ['sparrow'],
     selectedChassis: 'sparrow',
     settings: {
-      classicTorque: false,
       muted: false,
       musicVol: 0.75,
       sfxVol: 0.8

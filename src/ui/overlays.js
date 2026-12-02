@@ -53,6 +53,8 @@ export function renderOverlay(root, kind, engine, meta, saveMetaFn, toastFn) {
     buildDraftPanel(panel, engine);
   } else if (kind === 'paused') {
     buildPausePanel(panel, engine, meta, saveMetaFn);
+  } else if (kind === 'debug') {
+    buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn);
   } else if (kind === 'gameover') {
     buildGameOverPanel(panel, engine, meta);
   }
@@ -83,6 +85,7 @@ function buildTitlePanel(panel, engine, meta, saveMetaFn, toastFn) {
     <div class="panel-footer">
       <div class="btn-row">
         <button class="px-btn" id="btn-launch">LAUNCH EXPEDITION</button>
+        ${window.__pwaInstallPrompt ? `<button class="px-btn px-btn-amber" id="btn-install-pwa" style="flex: 0 0 auto;">⬇ INSTALL APP</button>` : ''}
         <button class="px-btn px-btn-secondary" id="btn-fs-title" style="flex: 0 0 auto;">${isFullscreenActive() ? 'EXIT FULLSCREEN' : '⛶ FULLSCREEN'}</button>
       </div>
     </div>
@@ -166,6 +169,19 @@ function buildTitlePanel(panel, engine, meta, saveMetaFn, toastFn) {
     }
     engine.startNewRun(meta.selectedChassis);
   });
+
+  const btnInstall = panel.querySelector('#btn-install-pwa');
+  if (btnInstall) {
+    btnInstall.addEventListener('click', async () => {
+      const promptEvt = window.__pwaInstallPrompt;
+      if (!promptEvt) return;
+      engine.audio.playClick();
+      promptEvt.prompt();
+      await promptEvt.userChoice.catch(() => {});
+      window.__pwaInstallPrompt = null;
+      renderOverlay(panel.closest('#overlay-root'), 'title', engine, meta, saveMetaFn, toastFn);
+    });
+  }
 
   panel.querySelector('#btn-fs-title').addEventListener('click', () => {
     engine.audio.playClick();
@@ -361,7 +377,6 @@ function buildDraftPanel(panel, engine) {
 }
 
 function buildPausePanel(panel, engine, meta, saveMetaFn) {
-  const classic = meta.settings.classicTorque;
   const musicPct = Math.round((meta.settings.musicVol ?? 0.75) * 100);
   const sfxPct = Math.round((meta.settings.sfxVol ?? 0.8) * 100);
 
@@ -369,16 +384,6 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
     <div class="panel-scroll">
       <h2 class="panel-title">PAUSED</h2>
       <div class="panel-subtitle">SECTOR ${engine.runStats.sector} · ${engine.runStats.credits} CR</div>
-
-      <div class="toggle-row">
-        <div>
-          <strong>THRUSTER CONTROL MODE</strong>
-          <div class="card-desc">${classic
-            ? 'Classic 360° Torque: Full rotation; touch L/R fires left/right pod, keyboard arrows steer nose left/right.'
-            : 'Arcade Dual-Touch (Recommended): Left steers left, Right steers right, Both boost up.'}</div>
-        </div>
-        <button class="px-btn px-btn-secondary" id="btn-toggle-ctrl">${classic ? 'CLASSIC' : 'ARCADE'}</button>
-      </div>
 
       <div class="slider-row">
         <div class="slider-head">
@@ -403,6 +408,14 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
         </div>
         <button class="px-btn px-btn-secondary" id="btn-toggle-fs">${isFullscreenActive() ? 'EXIT' : '⛶ FULL'}</button>
       </div>
+
+      <div class="toggle-row">
+        <div>
+          <strong>DEBUG CONSOLE</strong>
+          <div class="card-desc">Spawn meteor storms, swap any lander, skip sectors, and boost stats.</div>
+        </div>
+        <button class="px-btn px-btn-secondary" id="btn-open-debug">DEBUG</button>
+      </div>
     </div>
 
     <div class="panel-footer">
@@ -412,13 +425,6 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
       </div>
     </div>
   `;
-
-  panel.querySelector('#btn-toggle-ctrl').addEventListener('click', () => {
-    meta.settings.classicTorque = !meta.settings.classicTorque;
-    saveMetaFn();
-    engine.audio.playClick();
-    renderOverlay(panel.closest('#overlay-root'), 'paused', engine, meta, saveMetaFn);
-  });
 
   const musicSlider = panel.querySelector('#slider-music');
   const musicValEl = panel.querySelector('#val-music');
@@ -460,6 +466,11 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
     }, 150);
   });
 
+  panel.querySelector('#btn-open-debug').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.openDebugMenu();
+  });
+
   panel.querySelector('#btn-resume').addEventListener('click', () => {
     engine.audio.playClick();
     engine.resumeFromOverlay();
@@ -468,6 +479,129 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
   panel.querySelector('#btn-abandon').addEventListener('click', () => {
     engine.audio.playClick();
     engine.returnToTitle();
+  });
+}
+
+function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
+  const rs = engine.runStats;
+  const stormPhase = engine.meteorStorm?.phase || 'idle';
+
+  panel.innerHTML = `
+    <div class="panel-scroll">
+      <h2 class="panel-title">DEBUG CONSOLE</h2>
+      <div class="panel-subtitle">SECTOR ${rs.sector} · ${rs.chassis.name} · STORM: ${stormPhase.toUpperCase()}</div>
+
+      <div class="section-head"><span>STORMS, SECTORS &amp; QUICK ACTIONS</span><span>F9 / \`</span></div>
+      <div class="btn-row">
+        <button class="px-btn px-btn-danger" id="dbg-storm">☄ SPAWN METEOR STORM</button>
+        <button class="px-btn px-btn-secondary" id="dbg-stop-storm">CLEAR STORM</button>
+      </div>
+      <div class="btn-row">
+        <button class="px-btn px-btn-amber" id="dbg-next-sec">NEXT SECTOR (${rs.sector + 1})</button>
+        <button class="px-btn px-btn-secondary" id="dbg-draft">PERK DRAFT</button>
+        <button class="px-btn px-btn-secondary" id="dbg-currency">+500 CR / +20★</button>
+        <button class="px-btn px-btn-secondary" id="dbg-refill">REFILL 100%</button>
+      </div>
+
+      <div class="section-head"><span>SWAP LANDER CHASSIS (LIVE)</span><span>${rs.chassis.name}</span></div>
+      <div class="btn-row" id="dbg-chassis-row"></div>
+
+      <div class="section-head"><span>INCREASE LANDER STATS (+1 LEVEL)</span><span>MAX ALL</span></div>
+      <div class="btn-row" id="dbg-stats-row"></div>
+      <div class="btn-row">
+        <button class="px-btn px-btn-amber" id="dbg-max-stats">MAX ALL LANDER STATS</button>
+      </div>
+    </div>
+
+    <div class="panel-footer">
+      <div class="btn-row">
+        <button class="px-btn" id="dbg-resume">RESUME FLIGHT</button>
+      </div>
+    </div>
+  `;
+
+  const refresh = () =>
+    renderOverlay(panel.closest('#overlay-root'), 'debug', engine, meta, saveMetaFn, toastFn);
+
+  panel.querySelector('#dbg-storm').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.resumeFromOverlay();
+    engine.triggerMeteorStorm(true);
+  });
+
+  panel.querySelector('#dbg-stop-storm').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.stopMeteorStorm();
+    toastFn?.('METEOR STORM CLEARED', false);
+    refresh();
+  });
+
+  panel.querySelector('#dbg-next-sec').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.debugAdvanceSector();
+  });
+
+  panel.querySelector('#dbg-draft').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.startSectorDraft();
+  });
+
+  panel.querySelector('#dbg-currency').addEventListener('click', () => {
+    engine.debugAddCurrency();
+    toastFn?.('ADDED +500 CR & +20★ CORES', false);
+    refresh();
+  });
+
+  panel.querySelector('#dbg-refill').addEventListener('click', () => {
+    engine.debugRefillAll();
+    toastFn?.('HULL & FUEL RESTORED 100%', false);
+    refresh();
+  });
+
+  // Live Chassis Swap buttons
+  const chRow = panel.querySelector('#dbg-chassis-row');
+  for (const ch of CHASSIS_LIST) {
+    const isCurrent = rs.chassisId === ch.id;
+    const btn = document.createElement('button');
+    btn.className = `px-btn ${isCurrent ? '' : 'px-btn-secondary'}`;
+    btn.style.flex = '1 1 140px';
+    btn.style.fontSize = '11px';
+    btn.textContent = isCurrent ? `✓ ${ch.name}` : ch.name;
+    btn.addEventListener('click', () => {
+      engine.debugSwitchChassis(ch.id);
+      toastFn?.(`SWAPPED TO ${ch.name}`, false);
+      refresh();
+    });
+    chRow.appendChild(btn);
+  }
+
+  // Individual Stat Boost buttons
+  const stRow = panel.querySelector('#dbg-stats-row');
+  for (const up of WORKSHOP_UPGRADES) {
+    const lvl = up.getLevel(rs);
+    const maxed = lvl >= up.maxLevel;
+    const btn = document.createElement('button');
+    btn.className = 'px-btn px-btn-secondary';
+    btn.style.flex = '1 1 145px';
+    btn.style.fontSize = '11px';
+    btn.disabled = maxed;
+    btn.textContent = maxed ? `${up.name} (MAX)` : `+1 ${up.name} (${lvl}/${up.maxLevel})`;
+    btn.addEventListener('click', () => {
+      engine.debugUpgradeStat(up.id);
+      refresh();
+    });
+    stRow.appendChild(btn);
+  }
+
+  panel.querySelector('#dbg-max-stats').addEventListener('click', () => {
+    engine.debugMaxAllStats();
+    toastFn?.('ALL LANDER STATS MAXED!', false);
+    refresh();
+  });
+
+  panel.querySelector('#dbg-resume').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.resumeFromOverlay();
   });
 }
 
