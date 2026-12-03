@@ -132,7 +132,7 @@ function updateHud(engine) {
     hudBanner.textContent = `${evPrefix}★ HEAVY RELIC CRATE ABOARD! RETURN TO BASE TO OPEN OR SELL (50 ₵)`;
   } else if (evPrefix) {
     hudBanner.classList.remove('hidden');
-    hudBanner.textContent = `${evPrefix}LASER OR DROP BOULDERS FOR ◆ CRYSTALS!`;
+    hudBanner.textContent = `${evPrefix}DESTROY ALL THREATS!`;
   } else if (rs.sectorDeliveries >= rs.sectorQuota) {
     hudBanner.classList.remove('hidden');
     hudBanner.textContent = 'QUOTA MET! LAND AT BASE TO UPGRADE & ASCEND';

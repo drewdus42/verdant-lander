@@ -40,8 +40,16 @@ const CAVE_PAD_NAMES = [
 ];
 
 export function generateSector(sectorNum, seedInput) {
-  const seed = seedInput || (Date.now() ^ (sectorNum * 2654435761));
+  let seed = seedInput;
+  if (!seed) {
+    const entropy = (Math.random() * 0xffffffff) >>> 0;
+    const nowMix = (Date.now() ^ Math.imul(sectorNum, 0x9e3779b1)) >>> 0;
+    seed = (entropy ^ nowMix ^ Math.imul(nowMix >>> 16, 0x85ebca6b)) >>> 0;
+    if (seed === 0) seed = 0x12345678;
+  }
   const rand = mulberry32(seed);
+  // Warm up PRNG state so consecutive seeds never correlate on initial draws
+  for (let w = 0; w < 6; w++) rand();
 
   // Progressive sector scaling: the island widens gently so the AVERAGE pad-to-pad hop tracks
   // 50 tiles in sector 1 and grows ~10 tiles per sector (50, 60, 70...). Map height stays fixed.
@@ -273,9 +281,9 @@ export function generateSector(sectorNum, seedInput) {
   const inlandMin = beachEnd + 4;
   const interiorSpan = cols - inlandMin * 2; // Safe inland span between left & right beaches
   const sinkholeXs = [
-    Math.floor(inlandMin + interiorSpan * 0.14 + (rand() - 0.5) * 10),
-    Math.floor(inlandMin + interiorSpan * 0.84 + (rand() - 0.5) * 10),
-    Math.floor(inlandMin + interiorSpan * 0.36 + (rand() - 0.5) * 10)
+    Math.floor(inlandMin + interiorSpan * (0.08 + rand() * 0.22)),
+    Math.floor(inlandMin + interiorSpan * (0.70 + rand() * 0.22)),
+    Math.floor(inlandMin + interiorSpan * (0.34 + rand() * 0.32))
   ].map((sx) => {
     // Never place a sinkhole mouth on top of central Home Base plateau
     if (Math.abs(sx - baseX) < 18) return sx < baseX ? baseX - 20 : baseX + 20;
@@ -515,7 +523,9 @@ export function generateSector(sectorNum, seedInput) {
     return py >= SEA_LEVEL_TILE - 2 ? 42 : py;
   };
 
-  const surfaceOffsets = [-0.9, 0.9, -0.5, 1.27, -1.27, 0.52];
+  const surfaceOffsets = [-0.9, 0.9, -0.5, 1.27, -1.27, 0.52]
+    .map((o) => o + (rand() - 0.5) * 0.28)
+    .sort(() => rand() - 0.5);
   const shuffledSurfaceNames = [...SURFACE_PAD_NAMES].sort(() => rand() - 0.5);
   let surfCount = 0;
 
@@ -551,7 +561,9 @@ export function generateSector(sectorNum, seedInput) {
   };
 
   const chosenChambers = [];
-  const caveOffsets = [-0.8, 0.86, 1.21, -1.18, 0.4, -0.4];
+  const caveOffsets = [-0.8, 0.86, 1.21, -1.18, 0.4, -0.4]
+    .map((o) => o + (rand() - 0.5) * 0.28)
+    .sort(() => rand() - 0.5);
   for (const off of caveOffsets) {
     if (chosenChambers.length >= 3) break;
     const targetX = baseX + off * padSpanTiles;

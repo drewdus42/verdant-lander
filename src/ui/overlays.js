@@ -230,8 +230,6 @@ function buildBasePanel(panel, engine, toastFn) {
     body.innerHTML = `
       <div class="stat-row">
         <div class="stat-chip">QUOTA: <strong>${rs.sectorDeliveries}/${rs.sectorQuota}</strong></div>
-        <div class="stat-chip">HULL: <strong>100% REPAIRED</strong></div>
-        <div class="stat-chip">FUEL: <strong>100% REFILLED</strong></div>
       </div>
 
       <div class="section-head">
@@ -239,11 +237,6 @@ function buildBasePanel(panel, engine, toastFn) {
         <span>ROTATES EACH COMPLETION</span>
       </div>
       <div class="grid-cards" id="contracts-grid"></div>
-
-      ${rs.perkList.length > 0 ? `
-        <div class="section-head"><span>ACTIVE PERKS</span><span>${rs.perkList.length}</span></div>
-        <div class="perk-pill-list" id="perk-pills"></div>
-      ` : ''}
     `;
 
     const cGrid = body.querySelector('#contracts-grid');
@@ -284,19 +277,6 @@ function buildBasePanel(panel, engine, toastFn) {
           toastFn(`CONTRACT ACCEPTED: ${c.title}`, false);
         });
         cGrid.appendChild(card);
-      }
-    }
-
-    const pillBox = body.querySelector('#perk-pills');
-    if (pillBox) {
-      for (const pid of rs.perkList) {
-        const p = PERK_POOL.find((x) => x.id === pid);
-        if (p) {
-          const el = document.createElement('span');
-          el.className = 'perk-pill';
-          el.textContent = p.name;
-          pillBox.appendChild(el);
-        }
       }
     }
   } else if (activeTab === 'workshop') {
@@ -788,10 +768,12 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
         <button class="px-btn px-btn-danger" id="dbg-pods">👾 ALIEN PODS</button>
         <button class="px-btn px-btn-danger" id="dbg-tentacles">🐙 TENTACLES</button>
         <button class="px-btn px-btn-amber" id="dbg-zerog">⚡ ZERO-G STORM</button>
+        <button class="px-btn px-btn-amber" id="dbg-elec">⚡ ELEC STORM</button>
         <button class="px-btn px-btn-secondary" id="dbg-stop-storm">CLEAR EVENT</button>
       </div>
       <div class="btn-row">
         <button class="px-btn px-btn-amber" id="dbg-next-sec">NEXT SECTOR (${rs.sector + 1})</button>
+        <button class="px-btn px-btn-amber" id="dbg-next-sec-10">SECTOR +10 (${rs.sector + 10})</button>
         <button class="px-btn px-btn-secondary" id="dbg-draft">PERK DRAFT</button>
         <button class="px-btn px-btn-secondary" id="dbg-refresh-missions">REFRESH 3 MISSIONS</button>
         <button class="px-btn px-btn-secondary" id="dbg-currency">+500 ₵ / +20 ◆</button>
@@ -852,6 +834,12 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
     engine.triggerRandomEvent('gravity_storm', true);
   });
 
+  panel.querySelector('#dbg-elec').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.resumeFromOverlay();
+    engine.triggerRandomEvent('electrical_storm', true);
+  });
+
   panel.querySelector('#dbg-stop-storm').addEventListener('click', () => {
     engine.audio.playClick();
     engine.clearActiveEvent(false);
@@ -860,7 +848,12 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
 
   panel.querySelector('#dbg-next-sec').addEventListener('click', () => {
     engine.audio.playClick();
-    engine.debugAdvanceSector();
+    engine.debugAdvanceSector(1);
+  });
+
+  panel.querySelector('#dbg-next-sec-10').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.debugAdvanceSector(10);
   });
 
   panel.querySelector('#dbg-draft').addEventListener('click', () => {

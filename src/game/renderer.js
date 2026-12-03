@@ -585,6 +585,9 @@ export class PixelRenderer {
     if (state.meteors && state.meteors.length > 0) {
       this.drawMeteors(ctx, state.meteors);
     }
+    if (state.lightningBolts && state.lightningBolts.length > 0) {
+      this.drawLightningBolts(ctx, state.lightningBolts);
+    }
 
     if (!lander.crashed) {
       this.drawHangingCargo(ctx, state);
@@ -1360,7 +1363,7 @@ export class PixelRenderer {
       }
 
       let glowCol = pad.isBase ? PALETTE.padGlowBase : '#00f5ff';
-      let label = pad.isBase ? '★ BASE' : '';
+      let label = '';
       let isTarget = false;
 
       let isPickupPad = false;
@@ -1418,8 +1421,8 @@ export class PixelRenderer {
         ctx.restore();
       }
 
-      if (label || pad.isBase) {
-        this.drawWorldLabel(ctx, label || 'BASE', pad.x, pad.y + 13.5, glowCol, 5.2);
+      if (label) {
+        this.drawWorldLabel(ctx, label, pad.x, pad.y + 13.5, glowCol, 5.2);
       }
     }
   }
@@ -1464,7 +1467,7 @@ export class PixelRenderer {
   drawHangingCargo(ctx, state) {
     const cb = state.cargoBody;
     const att = state.attachedObj;
-    if (!cb || !cb.active || !att || att.destroyed) return;
+    if (!cb || !cb.active || !att || att.destroyed || att.isPassenger) return;
     const style = att.cargoStyle || 'standard';
 
     const ax = cb.ax;
@@ -1519,6 +1522,25 @@ export class PixelRenderer {
 
     // Delivery package now hangs dynamically on a short rope (drawn in drawHangingCargo)
     this.sprites.drawLander(ctx, lander.chassisId, lander.leftFlame, lander.rightFlame, time, null);
+
+    // Crackling EMP electrical outage arcs when hit by an Electrical Storm lightning bolt
+    if (lander.empTimer > 0) {
+      ctx.save();
+      ctx.strokeStyle = Math.floor(time * 30) % 2 === 0 ? '#00f5ff' : '#c26bff';
+      ctx.lineWidth = 1.05;
+      ctx.lineCap = 'round';
+      for (let a = 0; a < 3; a++) {
+        const ang = time * 18 + a * 2.1;
+        const r1 = 6.5;
+        const r2 = 11.5;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang) * r1, Math.sin(ang) * r1);
+        ctx.lineTo(Math.cos(ang + 0.35) * 9, Math.sin(ang + 0.35) * 9);
+        ctx.lineTo(Math.cos(ang - 0.25) * r2, Math.sin(ang - 0.25) * r2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // Progressive hull cracks, scorch marks & wear-and-tear as lander takes damage!
     const dmgFrac = 1 - Math.max(0, lander.hull / Math.max(1, lander.maxHull));
@@ -1835,6 +1857,32 @@ export class PixelRenderer {
       ctx.beginPath();
       ctx.arc(b.x, b.y, 1.35, 0, Math.PI * 2);
       ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Jagged electric-cyan/violet lightning bolts during Electrical Storms
+  drawLightningBolts(ctx, bolts) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const b of bolts) {
+      const alpha = Math.max(0, 1 - b.t / b.life);
+      if (!b.pts || b.pts.length < 2) continue;
+      ctx.strokeStyle = `rgba(194, 107, 255, ${(0.55 * alpha).toFixed(3)})`;
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(b.pts[0].x, b.pts[0].y);
+      for (let i = 1; i < b.pts.length; i++) ctx.lineTo(b.pts[i].x, b.pts[i].y);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(180, 255, 255, ${(0.95 * alpha).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(b.pts[0].x, b.pts[0].y);
+      for (let i = 1; i < b.pts.length; i++) ctx.lineTo(b.pts[i].x, b.pts[i].y);
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -2190,6 +2238,16 @@ export class PixelRenderer {
         ? `⚡ GRAVITY STORM INBOUND (${Math.ceil(ev.timer)}s) ⚡`
         : `⚡ ZERO-G GRAVITY STORM ACTIVE (${Math.ceil(ev.timer)}s) ⚡`;
       this.drawHudText(ctx, gTxt, w * 0.5, h - 84, pulse > 0.5 ? '#c26bff' : '#00f5ff', 'center', 12);
+    } else if (state.activeEvent && state.activeEvent.type === 'electrical_storm') {
+      const ev = state.activeEvent;
+      const pulse = 0.55 + Math.sin(time * 11) * 0.45;
+      const eTxt = ev.phase === 'warning'
+        ? `⚡ ELECTRICAL STORM INBOUND (${Math.ceil(ev.timer)}s) ⚡`
+        : `⚡ ELECTRICAL STORM ACTIVE (${Math.ceil(ev.timer)}s) ⚡`;
+      this.drawHudText(ctx, eTxt, w * 0.5, h - 84, pulse > 0.5 ? '#00f5ff' : '#c26bff', 'center', 12);
+    }
+    if (lander.empTimer > 0) {
+      this.drawHudText(ctx, '⚡ EMP: SYSTEMS OFFLINE ⚡', w * 0.5, h - 104, '#ff3864', 'center', 12);
     }
 
     // 1. Sleek Top-Middle Telemetry Pod (Fuel, Hull, Touchdown Status)
@@ -2262,30 +2320,63 @@ export class PixelRenderer {
       this.drawHudText(ctx, 'CARGO INTEGRITY', cx, cyCargo - 8, '#b5ffea', 'center', 9);
     }
 
-    // Glowing Floating Synthwave Waypoint Chevron
-    let targetPoint = null;
-    let arrowCol = '#00ffaa';
-    let arrowLabel = 'BASE';
+    // Glowing Floating Synthwave Waypoint Chevrons (Mission targets + Alien Pods / Tentacle Pads)
+    const drawEdgeChevron = (pt, label, col) => {
+      if (!pt) return;
+      const tx = (pt.x - camX) * worldToCss;
+      const ty = (pt.y - 10 - camY) * worldToCss;
+      const onScreen = tx > 24 && tx < w - 24 && ty > 68 && ty < h - 78;
+      if (onScreen) return;
 
+      const dx = pt.x - camera.x;
+      const dy = pt.y - camera.y;
+      const dist = Math.round(Math.hypot(pt.x - lander.x, pt.y - lander.y) / 8);
+      const ang = Math.atan2(dy, dx);
+      const marginX = 34;
+      const marginTop = 94;
+      const marginBot = 92;
+
+      const midX = w * 0.5;
+      const midY = h * 0.5;
+      const cos = Math.cos(ang);
+      const sin = Math.sin(ang);
+      const maxDx = midX - marginX;
+      const maxDy = sin < 0 ? midY - marginTop : h - marginBot - midY;
+      const tX = Math.abs(cos) > 0.001 ? maxDx / Math.abs(cos) : 9999;
+      const tY = Math.abs(sin) > 0.001 ? maxDy / Math.abs(sin) : 9999;
+      const tMin = Math.min(tX, tY);
+
+      const ix = midX + cos * tMin;
+      let iy = midY + sin * tMin;
+
+      // Keep edge waypoint chevron clear of the raised L / R thruster & winch buttons!
+      if ((ix < 152 || ix > w - 152) && iy > h * 0.36 && iy < h * 0.82) {
+        iy = h * 0.34;
+      }
+
+      ctx.save();
+      ctx.translate(ix, iy);
+      ctx.rotate(ang);
+      ctx.fillStyle = col;
+      ctx.strokeStyle = 'rgba(11, 4, 28, 0.92)';
+      ctx.lineWidth = 2.2;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(12, 0);
+      ctx.lineTo(-9, -8.5);
+      ctx.lineTo(-4.5, 0);
+      ctx.lineTo(-9, 8.5);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fill();
+      ctx.restore();
+
+      this.drawHudText(ctx, `${label} ${dist}M`, ix, iy + (iy > h * 0.5 ? -19 : 20), col, 'center', 11);
+    };
+
+    const waypoints = [];
     if (activeMission) {
-      if (activeMission.type === 'tentacles') {
-        targetPoint = world.pads.find((p) => p.id === activeMission.toPadId) || world.pads[0];
-        arrowCol = '#ff3864';
-        arrowLabel = 'CLEAR';
-      } else if (activeMission.type === 'invasion') {
-        const pods = (state.alienPods || []).filter((p) => !p.destroyed);
-        if (pods.length > 0) {
-          let best = pods[0];
-          let bestD = Infinity;
-          for (const p of pods) {
-            const d = Math.hypot(p.x - lander.x, p.y - lander.y);
-            if (d < bestD) { bestD = d; best = p; }
-          }
-          targetPoint = best;
-          arrowCol = '#ff3864';
-          arrowLabel = 'POD';
-        }
-      } else if (activeMission.type === 'multi_pickup') {
+      if (activeMission.type === 'multi_pickup') {
         if (!activeMission.pickedUp) {
           const delivered = activeMission.deliveredPadIds || [];
           const remaining = (activeMission.sourcePadIds || [])
@@ -2298,96 +2389,36 @@ export class PixelRenderer {
             const d = Math.hypot(p.x - lander.x, p.y - lander.y);
             if (d < bestD) { bestD = d; best = p; }
           }
-          targetPoint = best;
-          arrowCol = '#00f5ff';
-          arrowLabel = 'PICK';
+          if (best) waypoints.push({ pt: best, label: 'PICK', col: '#00f5ff' });
         } else {
-          targetPoint = world.pads.find((p) => p.id === activeMission.toPadId) || world.pads[0];
-          arrowCol = '#ffcf54';
-          arrowLabel = 'DROP';
+          waypoints.push({ pt: world.pads.find((p) => p.id === activeMission.toPadId) || world.pads[0], label: 'DROP', col: '#ffcf54' });
         }
       } else {
         const targetId = activeMission.pickedUp ? activeMission.toPadId : activeMission.fromPadId;
-        targetPoint = world.pads.find((p) => p.id === targetId);
-        arrowCol = activeMission.pickedUp ? '#ffcf54' : '#00f5ff';
-        arrowLabel = activeMission.pickedUp ? 'DROP' : 'PICK';
+        const tp = world.pads.find((p) => p.id === targetId);
+        if (tp) waypoints.push({ pt: tp, label: activeMission.pickedUp ? 'DROP' : 'PICK', col: activeMission.pickedUp ? '#ffcf54' : '#00f5ff' });
       }
-    } else {
-      targetPoint = world.pads[0];
+    } else if (!state.activeEvent || (state.activeEvent.type !== 'alien_invasion' && state.activeEvent.type !== 'tentacle_infestation')) {
+      waypoints.push({ pt: world.pads[0], label: 'BASE', col: '#00ffaa' });
     }
 
-    if (targetPoint) {
-      const tx = (targetPoint.x - camX) * worldToCss;
-      const ty = (targetPoint.y - 10 - camY) * worldToCss;
-      const onScreen = tx > 24 && tx < w - 24 && ty > 68 && ty < h - 78;
+    // Alien Drop Pods offscreen border arrows
+    const livePods = (state.alienPods || []).filter((p) => !p.destroyed);
+    for (const pod of livePods) {
+      waypoints.push({ pt: pod, label: 'POD', col: '#ff3864' });
+    }
 
-      if (!onScreen) {
-        const dx = targetPoint.x - camera.x;
-        const dy = targetPoint.y - camera.y;
-        const dist = Math.round(Math.hypot(targetPoint.x - lander.x, targetPoint.y - lander.y) / 8);
-        const ang = Math.atan2(dy, dx);
-        const marginX = 34;
-        const marginTop = 94;
-        const marginBot = 92;
-
-        const midX = w * 0.5;
-        const midY = h * 0.5;
-        const cos = Math.cos(ang);
-        const sin = Math.sin(ang);
-        const maxDx = midX - marginX;
-        const maxDy = sin < 0 ? midY - marginTop : h - marginBot - midY;
-        const tX = Math.abs(cos) > 0.001 ? maxDx / Math.abs(cos) : 9999;
-        const tY = Math.abs(sin) > 0.001 ? maxDy / Math.abs(sin) : 9999;
-        const tMin = Math.min(tX, tY);
-
-        const ix = midX + cos * tMin;
-        let iy = midY + sin * tMin;
-
-        // Keep edge waypoint chevron clear of the raised L / R thruster buttons!
-        if ((ix < 152 || ix > w - 152) && iy > h * 0.44 && iy < h * 0.82) {
-          iy = h * 0.42;
-        }
-
-        ctx.save();
-        ctx.translate(ix, iy);
-        ctx.rotate(ang);
-        // Fast neon halo (no shadowBlur for 60fps Firefox Canvas2D!)
-        ctx.fillStyle = arrowCol;
-        ctx.strokeStyle = 'rgba(11, 4, 28, 0.92)';
-        ctx.lineWidth = 2.2;
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(12, 0);
-        ctx.lineTo(-9, -8.5);
-        ctx.lineTo(-4.5, 0);
-        ctx.lineTo(-9, 8.5);
-        ctx.closePath();
-        ctx.stroke();
-        ctx.fill();
-        ctx.restore();
-
-        this.drawHudText(ctx, `${arrowLabel} ${dist}M`, ix, iy + (iy > h * 0.5 ? -19 : 20), arrowCol, 'center', 11);
+    // Tentacle-infested pad offscreen border arrow
+    if (state.padTentacles && state.padTentacles.some((t) => !t.destroyed)) {
+      const infPadId = state.activeEvent?.padId || state.padTentacles.find((t) => !t.destroyed)?.padId;
+      const infPad = infPadId ? world.pads.find((p) => p.id === infPadId) : null;
+      if (infPad) {
+        waypoints.push({ pt: infPad, label: 'CLEAR', col: '#ff3864' });
       }
+    }
 
-      if (targetPoint.isCave && lander.y < 52 * TILE_SIZE) {
-        let nearestShaft = null;
-        let bestD = Infinity;
-        for (const sh of world.shafts) {
-          const d = Math.abs(sh.x * TILE_SIZE - targetPoint.x);
-          if (d < bestD) {
-            bestD = d;
-            nearestShaft = sh;
-          }
-        }
-        if (nearestShaft) {
-          const sx = (nearestShaft.x * TILE_SIZE - camX) * worldToCss;
-          const sy = ((nearestShaft.topY - 4) * TILE_SIZE - camY) * worldToCss;
-          if (sx > 24 && sx < w - 24 && sy > 70 && sy < h - 80) {
-            const bob = Math.sin(time * 5.5) * 4;
-            this.drawHudText(ctx, '▼ CAVE', sx, sy + bob, '#ff42b3', 'center', 11);
-          }
-        }
-      }
+    for (const wp of waypoints) {
+      drawEdgeChevron(wp.pt, wp.label, wp.col);
     }
 
     if (runStats.perks.radar) {

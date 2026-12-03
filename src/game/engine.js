@@ -74,6 +74,7 @@ export class GameEngine {
     this.eventCooldown = 44;
     this.alienPods = [];
     this.alienBolts = [];
+    this.lightningBolts = [];
     this.padTentacles = [];
     this.mysteryCrate = null;
     this.reentryIntensity = 0;
@@ -114,6 +115,7 @@ export class GameEngine {
       inWater: false,
       hurtTimer: 0,
       healLock: 0,
+      empTimer: 0,
       crashed: false
     };
   }
@@ -165,6 +167,7 @@ export class GameEngine {
       offeredContractIds: this.offeredContractIds,
       worldObjects: this.worldObjects.filter((o) => !o.destroyed),
       attachedObjId: this.attachedObj ? this.attachedObj.id : null,
+      activeEvent: this.activeEvent,
       alienPods: this.alienPods,
       padTentacles: this.padTentacles,
       mysteryCrate: this.mysteryCrate,
@@ -261,7 +264,7 @@ export class GameEngine {
     if (this.worldObjects.filter((o) => o.kind === 'boulder' && !o.destroyed).length === 0) {
       this.spawnBoulders(7);
     }
-    this.activeEvent = null;
+    this.activeEvent = snap.activeEvent || null;
     this.eventCooldown = 36 + Math.random() * 24;
     this.alienPods = Array.isArray(snap.alienPods) ? snap.alienPods : [];
     this.alienBolts = [];
@@ -424,7 +427,7 @@ export class GameEngine {
     const ax = l.x - Math.sin(l.angle) * 4.2;
     const ay = l.y + Math.cos(l.angle) * 4.2;
     this.cargoBody = {
-      active: Boolean(this.attachedObj && !this.attachedObj.destroyed),
+      active: Boolean(this.attachedObj && !this.attachedObj.destroyed && !this.attachedObj.isPassenger),
       ax,
       ay,
       x: ax,
@@ -450,6 +453,7 @@ export class GameEngine {
     this.eventCooldown = 42 + Math.random() * 28;
     this.alienPods = [];
     this.alienBolts = [];
+    this.lightningBolts = [];
     this.defenseBeams = [];
     this.padTentacles = [];
     this.mysteryCrate = null;
@@ -788,7 +792,7 @@ export class GameEngine {
       this.cb.onToast('HEAVY RELIC CRATE ATTACHED! BRING TO BASE FOR A PERK OR 50 ₵!', false);
     } else if (near.kind === 'boulder') {
       this.addPopup(l.x, l.y - 18, 'HEAVY BOULDER ATTACHED!', '#c7d5e2');
-      this.cb.onToast('BOULDER ATTACHED! DROP IT ON ALIEN PODS OR TENTACLES TO CRUSH THEM!', false);
+      this.cb.onToast('HEAVY BOULDER ATTACHED!', false);
     }
     this.saveRunAutoSave();
     this.cb.onHudUpdate(this);
@@ -1088,8 +1092,8 @@ export class GameEngine {
     this.cb.onHudUpdate(this);
   }
 
-  debugAdvanceSector() {
-    const nextSec = this.runStats.sector + 1;
+  debugAdvanceSector(delta = 1) {
+    const nextSec = this.runStats.sector + delta;
     this.loadSector(nextSec, false);
     if (nextSec > this.meta.bestSector) {
       this.meta.bestSector = nextSec;
@@ -1180,9 +1184,7 @@ export class GameEngine {
     }
     if (this.activeMission && !this.offeredContractIds.includes(this.activeMission.id)) {
       this.activeMission = null;
-      this.alienPods = [];
-      this.padTentacles = [];
-      this.cargoBody.active = Boolean(this.mysteryCrate?.pickedUp && !this.mysteryCrate.delivered);
+      this.cargoBody.active = Boolean(this.attachedObj && !this.attachedObj.destroyed);
     }
     this.audio.playClick();
     this.saveRunAutoSave();
@@ -1503,10 +1505,12 @@ export class GameEngine {
 
     if (l.hurtTimer > 0) l.hurtTimer = Math.max(0, l.hurtTimer - dt);
     if (l.healLock > 0) l.healLock = Math.max(0, l.healLock - dt);
+    if (l.empTimer > 0) l.empTimer = Math.max(0, l.empTimer - dt);
 
     const ch = this.runStats.chassis.stats;
-    const left = this.inputs.left && l.fuel > 0;
-    const right = this.inputs.right && l.fuel > 0;
+    const empDown = l.empTimer > 0;
+    const left = !empDown && this.inputs.left && l.fuel > 0;
+    const right = !empDown && this.inputs.right && l.fuel > 0;
     const both = left && right;
     const anyThrust = left || right;
 
@@ -2084,11 +2088,7 @@ export class GameEngine {
     const l = this.lander;
     m.completed = true;
     this.activeMission = null;
-    this.alienPods = [];
-    this.alienBolts = [];
-    this.defenseBeams = [];
-    this.padTentacles = [];
-    this.cargoBody.active = Boolean(this.mysteryCrate?.pickedUp && !this.mysteryCrate.delivered);
+    this.cargoBody.active = Boolean(this.attachedObj && !this.attachedObj.destroyed);
     this.syncMusicState();
 
     // Rotate 3 fresh random mission options at Base every time a mission is completed!
@@ -2409,7 +2409,11 @@ export class GameEngine {
     const att = this.attachedObj;
     const carrying = Boolean(!l.crashed && att && !att.destroyed);
     const cb = this.cargoBody;
-    if (!carrying) {
+    if (!carrying || att.isPassenger) {
+      if (att && att.isPassenger) {
+        att.x = l.x;
+        att.y = l.y;
+      }
       cb.active = false;
       return;
     }
@@ -2612,7 +2616,7 @@ export class GameEngine {
       this.clearActiveEvent(true);
     }
 
-    const types = ['meteor_storm', 'alien_invasion', 'tentacle_infestation', 'gravity_storm'];
+    const types = ['meteor_storm', 'alien_invasion', 'tentacle_infestation', 'gravity_storm', 'electrical_storm'];
     const chosen = type || types[Math.floor(Math.random() * types.length)];
 
     if (chosen === 'meteor_storm') {
@@ -2626,7 +2630,7 @@ export class GameEngine {
       this.spawnAlienPods(3);
       this.activeEvent = { type: 'alien_invasion', phase: 'active', timer: 90 };
       this.audio.playWarning();
-      this.cb.onToast('⚠ ALIEN DROP PODS INBOUND! LASER OR DROP BOULDERS ON THEM FOR ◆!', true);
+      this.cb.onToast('⚠ ALIEN DROP PODS INBOUND! DESTROY THEM FOR ◆ CRYSTALS!', true);
     } else if (chosen === 'tentacle_infestation') {
       const nonBase = this.world ? this.world.pads.filter((p) => !p.isBase) : [];
       const pad = nonBase.length > 0 ? nonBase[Math.floor(Math.random() * nonBase.length)] : null;
@@ -2634,11 +2638,15 @@ export class GameEngine {
       this.spawnPadTentacles(pad, 5);
       this.activeEvent = { type: 'tentacle_infestation', phase: 'active', padId: pad.id, padName: pad.name, timer: 95 };
       this.audio.playWarning();
-      this.cb.onToast(`⚠ TENTACLES OVERRUNNING ${pad.name}! CLEAR WITH LASER OR BOULDERS!`, true);
+      this.cb.onToast(`⚠ TENTACLES OVERRUNNING ${pad.name}! CLEAR THE PAD!`, true);
     } else if (chosen === 'gravity_storm') {
       this.activeEvent = { type: 'gravity_storm', phase: 'warning', timer: 3.2 };
       this.audio.playWarning();
       this.cb.onToast('⚠ GRAVITY STORM INBOUND — ZERO-G IMMINENT!', true);
+    } else if (chosen === 'electrical_storm') {
+      this.activeEvent = { type: 'electrical_storm', phase: 'warning', timer: 3.2, strikeAcc: 0 };
+      this.audio.playWarning();
+      this.cb.onToast('⚠ ELECTRICAL STORM INBOUND — LIGHTNING STRIKES IMMINENT!', true);
     }
 
     this.cb.onHudUpdate(this);
@@ -2652,6 +2660,7 @@ export class GameEngine {
     this.meteors = [];
     this.alienPods = [];
     this.alienBolts = [];
+    this.lightningBolts = [];
     this.padTentacles = [];
     this.eventCooldown = 44 + Math.random() * 28;
     if (!silent) {
@@ -2662,6 +2671,14 @@ export class GameEngine {
 
   updateRandomEvents(dt) {
     const l = this.lander;
+    // Fade active lightning bolt flashes
+    for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
+      this.lightningBolts[i].t += dt;
+      if (this.lightningBolts[i].t >= this.lightningBolts[i].life) {
+        this.lightningBolts.splice(i, 1);
+      }
+    }
+
     if (!this.activeEvent) {
       // Never start a random event while safely docked at Home Base!
       if (!l.landedPad?.isBase) {
@@ -2700,6 +2717,83 @@ export class GameEngine {
           this.activeEvent = null;
           this.eventCooldown = 46 + Math.random() * 28;
           this.cb.onToast('GRAVITY STORM PASSED — GRAVITY RESTORED', false);
+          this.cb.onHudUpdate(this);
+        }
+      }
+    } else if (ev.type === 'electrical_storm') {
+      ev.timer -= dt;
+      if (ev.phase === 'warning' && ev.timer <= 0) {
+        ev.phase = 'active';
+        ev.timer = 17 + Math.random() * 5;
+        ev.strikeAcc = 0.25;
+        this.audio.playWarning();
+        this.cb.onToast('⚡ ELECTRICAL STORM ACTIVE — AVOID LIGHTNING STRIKES!', true);
+        this.cb.onHudUpdate(this);
+      } else if (ev.phase === 'active') {
+        ev.strikeAcc -= dt;
+        if (ev.strikeAcc <= 0 && this.world) {
+          ev.strikeAcc = 0.55 + Math.random() * 0.45;
+          const focusX = this.camera.freeLook ? this.camera.x : l.x;
+          const targetNear = !l.landedPad?.isBase && Math.random() < 0.34;
+          const bx = targetNear
+            ? l.x + (Math.random() - 0.5) * 34
+            : focusX + (Math.random() - 0.5) * 380;
+          const clampedX = Math.max(16, Math.min(this.world.widthPx - 16, bx));
+          const tx = Math.floor(clampedX / TILE_SIZE);
+          let ty = 8;
+          while (ty < this.world.rows - 4 && this.world.getTile(tx, ty) === TILE.AIR) ty++;
+          const hitY = Math.min(ty * TILE_SIZE, this.world.seaLevelPx);
+          const topY = Math.min(-30, this.camera.y - 220);
+
+          // Build jagged lightning segments from sky to surface
+          const pts = [{ x: clampedX, y: topY }];
+          const segs = 10;
+          for (let s = 1; s < segs; s++) {
+            const f = s / segs;
+            pts.push({
+              x: clampedX + (Math.random() - 0.5) * 18,
+              y: topY + (hitY - topY) * f
+            });
+          }
+          pts.push({ x: clampedX, y: hitY });
+          this.lightningBolts.push({ pts, x: clampedX, topY, y: hitY, t: 0, life: 0.28 });
+          this.spawnSparkBurst(clampedX, hitY, '#00f5ff', 10);
+          this.spawnSparkBurst(clampedX, hitY, '#c26bff', 8);
+
+          const dCam = Math.hypot(clampedX - this.camera.x, hitY - this.camera.y);
+          if (dCam < 240) {
+            this.shake = Math.max(this.shake, 2.2);
+            this.audio.playMeteorImpact();
+          }
+
+          // Check if unsheltered lander is struck by the lightning bolt!
+          if (!l.crashed && !(l.landedPad?.isBase) && Math.abs(clampedX - l.x) < 22 && l.y >= topY && l.y <= hitY + 10) {
+            if (this.runStats.perks.faraday) {
+              this.spawnSparkBurst(l.x, l.y, '#00ffaa', 10);
+              this.addPopup(l.x, l.y - 16, 'EMP IMMUNE!', '#00ffaa');
+            } else {
+              const armorLvl = this.runStats.upgrades.hull || 0;
+              const affectChance = Math.max(0.2, 1 - armorLvl * 0.14);
+              if (Math.random() < affectChance) {
+                l.empTimer = 1.0;
+                this.audio.updateThruster(0);
+                this.audio.playHit();
+                this.shake = Math.max(this.shake, 4.5);
+                this.spawnSparkBurst(l.x, l.y, '#00f5ff', 16);
+                this.spawnSparkBurst(l.x, l.y, '#c26bff', 12);
+                this.addPopup(l.x, l.y - 18, '⚡ EMP! SYSTEMS DOWN (1s)', '#00f5ff');
+              } else {
+                this.spawnSparkBurst(l.x, l.y, '#ffcf54', 10);
+                this.addPopup(l.x, l.y - 16, 'ARMOR RESISTED EMP!', '#ffcf54');
+              }
+            }
+          }
+        }
+        if (ev.timer <= 0) {
+          this.activeEvent = null;
+          this.lightningBolts = [];
+          this.eventCooldown = 46 + Math.random() * 28;
+          this.cb.onToast('ELECTRICAL STORM PASSED — SKIES CLEAR', false);
           this.cb.onHudUpdate(this);
         }
       }
@@ -2751,8 +2845,8 @@ export class GameEngine {
     this.audio.playMeteorImpact();
     this.spawnSparkBurst(tent.x, tent.y - 8, '#b3ff4d', 16);
     this.spawnSparkBurst(tent.x, tent.y - 8, '#ff2e97', 16);
-    // 1 in 10 chance for a destroyed tentacle to drop +1 crystal!
-    if (Math.random() < 0.1) {
+    // Double chance (1 in 5) for a destroyed tentacle to drop +1 crystal!
+    if (Math.random() < 0.2) {
       this.runStats.crystals += 1;
       this.runStats.crystalsCollected += 1;
       this.audio.playCrystal();
@@ -2818,14 +2912,14 @@ export class GameEngine {
     if (this.pointDefenseCd > 0) {
       this.pointDefenseCd = Math.max(0, this.pointDefenseCd - dt);
     }
-    if (this.runStats.perks.pointDefense && !l.crashed && this.meteors.length > 0) {
-      const PD_RANGE = 195;
+    if (this.runStats.perks.pointDefense && !l.crashed && l.empTimer <= 0 && this.meteors.length > 0) {
+      const PD_RANGE = 98;
       let bestIdx = -1;
       let bestDist = PD_RANGE;
       for (let i = 0; i < this.meteors.length; i++) {
         const m = this.meteors[i];
         const d = Math.hypot(m.x - l.x, m.y - l.y);
-        if (d < bestDist) {
+        if (d < bestDist && this.hasLaserLineOfSight(l.x, l.y - 4, m.x, m.y)) {
           bestDist = d;
           bestIdx = i;
         }
@@ -2949,7 +3043,7 @@ export class GameEngine {
 
   updatePropInteractions(dt) {
     const l = this.lander;
-    if (l.crashed || !this.world) return;
+    if (l.crashed || !this.world || l.empTimer > 0) return;
     const speed = Math.hypot(l.vx, l.vy);
     const active = speed > 6 || l.leftFlame > 0.05 || l.rightFlame > 0.05;
 
@@ -3231,7 +3325,23 @@ export class GameEngine {
     }
   }
 
-  // Landed landers continuously laser nearby crystal outcrops (8.0s base), Alien Drop Pods (8.0s base),
+  // True when no solid terrain blocks a laser beam between (x0, y0) and (x1, y1)
+  hasLaserLineOfSight(x0, y0, x1, y1) {
+    if (!this.world) return true;
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(3, Math.ceil(len / 6));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      if (t < 0.08 || t > 0.92) continue;
+      const tx = Math.floor((x0 + (x1 - x0) * t) / TILE_SIZE);
+      const ty = Math.floor((y0 + (y1 - y0) * t) / TILE_SIZE);
+      const tile = this.world.getTile(tx, ty);
+      if (tile !== TILE.AIR && tile !== TILE.PAD) return false;
+    }
+    return true;
+  }
+
+  // Landed or flying landers continuously laser nearby crystal outcrops (8.0s base), Alien Drop Pods (8.0s base),
   // AND Pad Infestation Tentacles (4.0s each), sped up by the Workshop Laser Amplifier upgrade!
   updateCrystalHarvest(dt) {
     const l = this.lander;
@@ -3273,46 +3383,44 @@ export class GameEngine {
       }
     }
 
-    if (l.crashed || !this.world) return;
-    if (!l.landedPad && !l.landedGround) return;
-    if (Math.hypot(l.vx, l.vy) > 6) return;
+    if (l.crashed || !this.world || l.empTimer > 0) return;
 
     const laserPower = (this.runStats.laserPowerMult ?? 1.0) * (this.runStats.chassis.stats.bonusLaserMult || 1.0);
+    const maxTargets = this.runStats.chassis.stats.dualLaser ? 2 : 1;
+    let beamsFired = 0;
 
-    // 1) If Pad Tentacles random event is active, burn off squirming tentacles on the infested pad!
-    if (this.padTentacles.length > 0) {
+    // 1) Burn off squirming tentacles on infested pad
+    if (this.padTentacles.length > 0 && beamsFired < maxTargets) {
       const TENTACLE_RANGE = 64;
-      let targetTent = null;
-      let bestDist = TENTACLE_RANGE;
-      for (const tent of this.padTentacles) {
-        if (tent.destroyed) continue;
-        const d = Math.hypot(tent.x - l.x, (tent.y - 8) - l.y);
-        if (d < bestDist) {
-          bestDist = d;
-          targetTent = tent;
-        }
-      }
-      if (targetTent) {
-        targetTent.hp = Math.max(0, targetTent.hp - laserPower * dt);
-        targetTent.hitFlash = 0.09;
-        const prog = 1 - targetTent.hp / (targetTent.maxHp || 4.0);
+      const inRangeTents = this.padTentacles
+        .filter((tent) => !tent.destroyed)
+        .map((tent) => ({ tent, d: Math.hypot(tent.x - l.x, (tent.y - 8) - l.y) }))
+        .filter((x) => x.d < TENTACLE_RANGE && this.hasLaserLineOfSight(l.x, l.y - 5, x.tent.x, x.tent.y - x.tent.len * 0.45))
+        .sort((a, b) => a.d - b.d);
+
+      for (const { tent } of inRangeTents) {
+        if (beamsFired >= maxTargets) break;
+        beamsFired++;
+        tent.hp = Math.max(0, tent.hp - laserPower * dt);
+        tent.hitFlash = 0.09;
+        const prog = 1 - tent.hp / (tent.maxHp || 4.0);
 
         this.harvestBeams.push({
           x0: l.x,
           y0: l.y - 5,
-          x1: targetTent.x,
-          y1: targetTent.y - targetTent.len * 0.45,
+          x1: tent.x,
+          y1: tent.y - tent.len * 0.45,
           t: 0,
           life: 1,
           isCombat: true,
           progress: prog,
-          targetTent
+          targetTent: tent
         });
 
         if (Math.random() < 0.48) {
           this.particles.push({
-            x: targetTent.x + (Math.random() - 0.5) * 6,
-            y: targetTent.y - targetTent.len * 0.45,
+            x: tent.x + (Math.random() - 0.5) * 6,
+            y: tent.y - tent.len * 0.45,
             vx: (Math.random() - 0.5) * 52,
             vy: -14 - Math.random() * 40,
             life: 0.22 + Math.random() * 0.2,
@@ -3322,52 +3430,44 @@ export class GameEngine {
           });
         }
 
-        if (this.harvestCd <= 0) {
-          this.harvestCd = 0.46;
-          this.audio.playLaser();
+        if (tent.hp <= 0) {
+          this.destroyPadTentacle(tent);
         }
-
-        if (targetTent.hp <= 0) {
-          this.destroyPadTentacle(targetTent);
-        }
-        return;
       }
     }
 
-    // 2) If Alien Drop Pods random event is active, continuously laser nearby pods (8.0s base)!
-    if (this.alienPods.length > 0) {
+    // 2) Laser nearby Alien Drop Pods (8.0s base)
+    if (this.alienPods.length > 0 && beamsFired < maxTargets) {
       const COMBAT_RANGE = 68;
-      let targetPod = null;
-      let bestPodDist = COMBAT_RANGE;
-      for (const pod of this.alienPods) {
-        if (!pod.landed || pod.destroyed) continue;
-        const d = Math.hypot(pod.x - l.x, pod.y - 7 - l.y);
-        if (d < bestPodDist) {
-          bestPodDist = d;
-          targetPod = pod;
-        }
-      }
-      if (targetPod) {
-        targetPod.hp = Math.max(0, targetPod.hp - laserPower * dt);
-        targetPod.hitFlash = 0.08;
-        const prog = 1 - targetPod.hp / (targetPod.maxHp || 8.0);
+      const inRangePods = this.alienPods
+        .filter((pod) => pod.landed && !pod.destroyed)
+        .map((pod) => ({ pod, d: Math.hypot(pod.x - l.x, pod.y - 7 - l.y) }))
+        .filter((x) => x.d < COMBAT_RANGE && this.hasLaserLineOfSight(l.x, l.y - 5, x.pod.x, x.pod.y - 8))
+        .sort((a, b) => a.d - b.d);
+
+      for (const { pod } of inRangePods) {
+        if (beamsFired >= maxTargets) break;
+        beamsFired++;
+        pod.hp = Math.max(0, pod.hp - laserPower * dt);
+        pod.hitFlash = 0.08;
+        const prog = 1 - pod.hp / (pod.maxHp || 8.0);
 
         this.harvestBeams.push({
           x0: l.x,
           y0: l.y - 5,
-          x1: targetPod.x,
-          y1: targetPod.y - 8,
+          x1: pod.x,
+          y1: pod.y - 8,
           t: 0,
           life: 1,
           isCombat: true,
           progress: prog,
-          targetPod
+          targetPod: pod
         });
 
         if (Math.random() < 0.45) {
           this.particles.push({
-            x: targetPod.x + (Math.random() - 0.5) * 6,
-            y: targetPod.y - 8 + (Math.random() - 0.5) * 6,
+            x: pod.x + (Math.random() - 0.5) * 6,
+            y: pod.y - 8 + (Math.random() - 0.5) * 6,
             vx: (Math.random() - 0.5) * 55,
             vy: -15 - Math.random() * 45,
             life: 0.22 + Math.random() * 0.22,
@@ -3377,75 +3477,68 @@ export class GameEngine {
           });
         }
 
-        if (this.harvestCd <= 0) {
-          this.harvestCd = 0.48;
-          this.audio.playLaser();
+        if (pod.hp <= 0) {
+          this.destroyAlienPod(pod);
         }
-
-        if (targetPod.hp <= 0) {
-          this.destroyAlienPod(targetPod);
-        }
-        return;
       }
     }
 
-    // 3) Otherwise continuously mine nearby crystal outcrops (8.0s base, faster with Laser Amplifier)!
-    const HARVEST_RANGE = 46;
-    const BASE_MINE_SECONDS = 8.0;
-    let target = null;
-    let bestDist = HARVEST_RANGE;
-    for (const p of this.world.props) {
-      if (p.type !== 'crystal_cluster' || p.harvested) continue;
-      const d = Math.hypot(p.x + 4 - l.x, p.y - 6 - l.y);
-      if (d < bestDist) {
-        bestDist = d;
-        target = p;
+    // 3) Mine nearby crystal outcrops (8.0s base, faster with Laser Amplifier)
+    if (beamsFired < maxTargets) {
+      const HARVEST_RANGE = 46;
+      const BASE_MINE_SECONDS = 8.0;
+      const inRangeCrystals = this.world.props
+        .filter((p) => p.type === 'crystal_cluster' && !p.harvested)
+        .map((p) => ({ p, d: Math.hypot(p.x + 4 - l.x, p.y - 6 - l.y) }))
+        .filter((x) => x.d < HARVEST_RANGE && this.hasLaserLineOfSight(l.x, l.y - 5, x.p.x + 4, x.p.y - 7))
+        .sort((a, b) => a.d - b.d);
+
+      for (const { p } of inRangeCrystals) {
+        if (beamsFired >= maxTargets) break;
+        beamsFired++;
+        p.harvestProg = Math.min(1, (p.harvestProg || 0) + (laserPower / BASE_MINE_SECONDS) * dt);
+
+        this.harvestBeams.push({
+          x0: l.x,
+          y0: l.y - 5,
+          x1: p.x + 4,
+          y1: p.y - 7,
+          t: 0,
+          life: 1,
+          progress: p.harvestProg,
+          target: p
+        });
+
+        if (Math.random() < 0.38) {
+          this.particles.push({
+            x: p.x + 4 + (Math.random() - 0.5) * 5,
+            y: p.y - 7 + (Math.random() - 0.5) * 5,
+            vx: (Math.random() - 0.5) * 44,
+            vy: -14 - Math.random() * 34,
+            life: 0.2 + Math.random() * 0.22,
+            maxLife: 0.42,
+            size: 1.3,
+            color: Math.random() < 0.5 ? '#00f5ff' : '#ff59a3'
+          });
+        }
+
+        if (p.harvestProg >= 1) {
+          p.harvested = true;
+          this.runStats.crystals += 1;
+          this.runStats.crystalsCollected += 1;
+          this.audio.playCrystal();
+          this.addPopup(p.x + 4, p.y - 12, '+1 ◆', '#00f5ff');
+          this.spawnSparkBurst(p.x + 4, p.y - 6, '#ff59a3', 16);
+          this.spawnSparkBurst(p.x + 4, p.y - 6, '#00f5ff', 10);
+          this.saveRunAutoSave();
+          this.cb.onHudUpdate(this);
+        }
       }
     }
-    if (!target) return;
 
-    target.harvestProg = Math.min(1, (target.harvestProg || 0) + (laserPower / BASE_MINE_SECONDS) * dt);
-
-    this.harvestBeams.push({
-      x0: l.x,
-      y0: l.y - 5,
-      x1: target.x + 4,
-      y1: target.y - 7,
-      t: 0,
-      life: 1,
-      progress: target.harvestProg,
-      target
-    });
-
-    if (Math.random() < 0.38) {
-      this.particles.push({
-        x: target.x + 4 + (Math.random() - 0.5) * 5,
-        y: target.y - 7 + (Math.random() - 0.5) * 5,
-        vx: (Math.random() - 0.5) * 44,
-        vy: -14 - Math.random() * 34,
-        life: 0.2 + Math.random() * 0.22,
-        maxLife: 0.42,
-        size: 1.3,
-        color: Math.random() < 0.5 ? '#00f5ff' : '#ff59a3'
-      });
-    }
-
-    if (this.harvestCd <= 0) {
-      this.harvestCd = 0.55;
+    if (beamsFired > 0 && this.harvestCd <= 0) {
+      this.harvestCd = 0.5;
       this.audio.playLaser();
-    }
-
-    if (target.harvestProg >= 1) {
-      target.harvested = true;
-      this.harvestBeams = [];
-      this.runStats.crystals += 1;
-      this.runStats.crystalsCollected += 1;
-      this.audio.playCrystal();
-      this.addPopup(target.x + 4, target.y - 12, '+1 ◆', '#00f5ff');
-      this.spawnSparkBurst(target.x + 4, target.y - 6, '#ff59a3', 16);
-      this.spawnSparkBurst(target.x + 4, target.y - 6, '#00f5ff', 10);
-      this.saveRunAutoSave();
-      this.cb.onHudUpdate(this);
     }
   }
 

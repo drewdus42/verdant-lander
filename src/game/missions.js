@@ -12,6 +12,53 @@ export function generateSectorContracts(world, sectorNum) {
   let cid = 1;
 
   const pick = (arr, idx) => arr[idx % arr.length];
+  const pickRand = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+  const composeSupplyCopy = (fromName, toName) => {
+    const adj = pickRand(['BOTANICAL', 'SOLAR', 'HYDROPONIC', 'VERDANT', 'BIOME', 'ORBITAL']);
+    const noun = pickRand(['SUPPLY', 'SEED', 'NUTRIENT', 'RATION', 'FILTER', 'CULTURE']);
+    const op = pickRand(['DROP', 'RUN', 'AIRLIFT', 'EXPRESS', 'SHUTTLE']);
+    const verb = pickRand(['Haul', 'Deliver', 'Airlift', 'Shuttle', 'Transport']);
+    const item = pickRand(['solar seeds', 'hydroponic pods', 'nutrient canisters', 'synth-soil crates', 'biome filters']);
+    return {
+      title: `${adj} ${noun} ${op}`,
+      desc: `${verb} ${item} from ${fromName} to ${toName}.`
+    };
+  };
+
+  const composeHeavyCopy = (fromName, toName) => {
+    const adj = pickRand(['CRYSTAL', 'PRISM', 'QUARTZ', 'GEODE', 'MINERAL', 'SUBTERRANEAN']);
+    const noun = pickRand(['CORE', 'CLUSTER', 'VEIN', 'MONOLITH', 'SLAB']);
+    const op = pickRand(['HAUL', 'EXTRACTION', 'RECOVERY', 'LIFT', 'SALVAGE']);
+    const verb = pickRand(['Lift', 'Winch', 'Extract', 'Haul', 'Hoist']);
+    const item = pickRand(['a heavy crystal cluster', 'a dense prism core', 'a raw geode slab', 'an unrefined quartz monolith']);
+    return {
+      title: `${adj} ${noun} ${op}`,
+      desc: `${verb} ${item} from ${fromName} back up to ${toName} (+4 ◆ crystals).`
+    };
+  };
+
+  const composeColonistCopy = (fromName, toName) => {
+    const roleTitle = pickRand(['COLONIST', 'BOTANIST', 'SURVEYOR', 'GEOLOGIST', 'RESEARCHER', 'SCOUT']);
+    const op = pickRand(['TRANSPORT', 'FERRY', 'SHUTTLE', 'TRANSFER', 'ESCORT']);
+    const verb = pickRand(['Pick up', 'Board', 'Collect', 'Meet']);
+    const action = pickRand(['ferry them safely to', 'deliver them gently to', 'fly them smoothly to', 'escort them back to']);
+    return {
+      title: `${roleTitle} ${op}`,
+      desc: `${verb} a ${roleTitle.toLowerCase()} at ${fromName} and ${action} ${toName}.`
+    };
+  };
+
+  const composeMultiCopy = (sourceNames, toName) => {
+    const scope = pickRand(['TRI-OUTPOST', 'TRIPLE-PAD', 'SECTOR-WIDE', 'CIRCUIT', 'OUTPOST']);
+    const op = pickRand(['CONSOLIDATION', 'SWEEP', 'ROUNDUP', 'COLLECTION', 'RELAY']);
+    const verb = pickRand(['Attach', 'Gather', 'Recover', 'Collect']);
+    const item = pickRand(['supply crates', 'salvage pods', 'field containers', 'outpost cargo']);
+    return {
+      title: `${scope} ${op}`,
+      desc: `${verb} ${item} at 3 pads (${sourceNames}) and bring each crate back to ${toName}.`
+    };
+  };
 
   // Hashed payout wobble so reloads never reroll contract payouts
   const payout = (lo, hi, salt) => {
@@ -22,9 +69,10 @@ export function generateSectorContracts(world, sectorNum) {
   // 1. Standard Surface Supply Delivery (Base -> Surface Outpost)
   if (surfacePads.length > 0) {
     const dest = pick(surfacePads, sectorNum - 1);
+    const copy = composeSupplyCopy(basePad.name, dest.name);
     contracts.push({
       id: `c_${sectorNum}_${cid++}`,
-      title: 'BOTANICAL SUPPLY DROP',
+      title: copy.title,
       type: 'supply',
       cargoStyle: 'standard',
       zoneTag: 'SURFACE',
@@ -40,7 +88,7 @@ export function generateSectorContracts(world, sectorNum) {
       reward: payout(10, 14, 1),
       pickedUp: false,
       completed: false,
-      desc: `Haul solar seeds from ${basePad.name} to ${dest.name}.`
+      desc: copy.desc
     });
   }
 
@@ -72,9 +120,10 @@ export function generateSectorContracts(world, sectorNum) {
   // 3. Heavy Crystal Extraction (Deep Cave -> Home Base)
   if (cavePads.length > 0) {
     const origin = pick(cavePads, cavePads.length > 1 ? 1 : 0);
+    const copy = composeHeavyCopy(origin.name, basePad.name);
     contracts.push({
       id: `c_${sectorNum}_${cid++}`,
-      title: 'CRYSTAL CORE HAUL',
+      title: copy.title,
       type: 'heavy_haul',
       cargoStyle: 'heavy',
       zoneTag: 'CAVE',
@@ -91,7 +140,7 @@ export function generateSectorContracts(world, sectorNum) {
       crystalReward: 4,
       pickedUp: false,
       completed: false,
-      desc: `Lift a heavy crystal cluster from ${origin.name} back up to ${basePad.name} (+4 ◆ crystals).`
+      desc: copy.desc
     });
   }
 
@@ -100,9 +149,10 @@ export function generateSectorContracts(world, sectorNum) {
     const fromCave = sectorNum % 2 === 1;
     const origin = fromCave ? pick(cavePads, cavePads.length - 1) : pick(surfacePads, surfacePads.length - 1);
     const dest = fromCave ? pick(surfacePads, surfacePads.length - 1) : pick(cavePads, cavePads.length - 1);
+    const copy = composeColonistCopy(origin.name, dest.name);
     contracts.push({
       id: `c_${sectorNum}_${cid++}`,
-      title: 'COLONIST TRANSPORT',
+      title: copy.title,
       type: 'colonist',
       cargoStyle: 'colonist',
       zoneTag: fromCave ? 'CAVE->SURF' : 'SURF->CAVE',
@@ -118,7 +168,7 @@ export function generateSectorContracts(world, sectorNum) {
       reward: payout(15, 20, 4),
       pickedUp: false,
       completed: false,
-      desc: `Pick up a botanist at ${origin.name} and ferry them safely to ${dest.name}.`
+      desc: copy.desc
     });
   }
 
@@ -159,9 +209,10 @@ export function generateSectorContracts(world, sectorNum) {
       if (!sources.some((s) => s.id === p.id)) sources.push(p);
     }
     const sourceNames = sources.map((p) => p.name).join(', ');
+    const copy = composeMultiCopy(sourceNames, basePad.name);
     contracts.push({
       id: `c_${sectorNum}_${cid++}`,
-      title: 'TRI-OUTPOST CONSOLIDATION',
+      title: copy.title,
       type: 'multi_pickup',
       cargoStyle: 'standard',
       zoneTag: 'MULTI-PAD',
@@ -178,10 +229,10 @@ export function generateSectorContracts(world, sectorNum) {
       fragile: false,
       explosive: false,
       integrity: 100,
-      reward: payout(26, 34, 6),
+      reward: payout(42, 54, 6),
       pickedUp: false,
       completed: false,
-      desc: `Attach cargo at 3 pads (${sourceNames}) and bring each crate back to ${basePad.name}.`
+      desc: copy.desc
     });
   }
 

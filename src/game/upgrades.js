@@ -26,7 +26,7 @@ export const CHASSIS_LIST = [
     name: 'MK-2 CRYSTAL DART',
     tag: 'CAVE RACER',
     desc: 'Ultra-nimble delta-wing cave specialist with thrifty burn and built-in floodlight.',
-    uniqueBuff: { name: 'HEAT-SLIP DELTA', desc: '+45% higher reentry speed threshold before heat damage' },
+    uniqueBuff: { name: 'PLASMA MINING RIG', desc: '+50% crystal mining & combat laser power' },
     costCrystals: 20,
     stats: {
       thrust: 162,
@@ -38,7 +38,7 @@ export const CHASSIS_LIST = [
       turnRate: 3.4,
       cargoMassFactor: 1.0,
       bonusLight: 1,
-      reentryThresholdMult: 1.45
+      bonusLaserMult: 1.5
     }
   },
   {
@@ -46,7 +46,7 @@ export const CHASSIS_LIST = [
     name: 'MK-3 NEON MANTIS',
     tag: 'ACROBAT',
     desc: 'Twin-boom gull-wing lander with long shock struts and ultra-forgiving touchdown tolerance.',
-    uniqueBuff: { name: 'MAG-WINCH LIFTER', desc: 'Carried cargo, relics & boulders weigh 45% less' },
+    uniqueBuff: { name: 'DUAL LASER ARRAY', desc: 'Fires 2 laser beams simultaneously at nearby targets' },
     costCrystals: 40,
     stats: {
       thrust: 154,
@@ -56,8 +56,9 @@ export const CHASSIS_LIST = [
       safeSpeed: 66,
       safeAngle: 0.62,
       turnRate: 3.3,
-      cargoMassFactor: 0.55,
-      bonusGyro: 0.25
+      cargoMassFactor: 0.9,
+      bonusGyro: 0.25,
+      dualLaser: true
     }
   },
   {
@@ -66,7 +67,7 @@ export const CHASSIS_LIST = [
     tag: 'CRUISER',
     desc: 'Retro-synth flying saucer with ultra-thrifty thrusters, magnetic scoop, and silk-smooth gyro.',
     uniqueBuff: { name: 'SOLAR COLLECTOR', desc: 'Regenerates +2.5 fuel/sec automatically in surface sunlight' },
-    costCrystals: 80,
+    costCrystals: 60,
     stats: {
       thrust: 152,
       maxFuel: 135,
@@ -86,8 +87,8 @@ export const CHASSIS_LIST = [
     name: 'MK-5 ORBITAL CRAB',
     tag: 'MINING RIG',
     desc: 'Heavy grapple-claw cavern hauler with massive hull, built-in floodlight, and bonus crystal yields.',
-    uniqueBuff: { name: 'PLASMA MINING RIG', desc: '+50% crystal mining & combat laser power' },
-    costCrystals: 160,
+    uniqueBuff: { name: 'MAG-WINCH LIFTER', desc: 'Carried cargo, relics & boulders weigh 65% less' },
+    costCrystals: 80,
     stats: {
       thrust: 166,
       maxFuel: 150,
@@ -98,8 +99,7 @@ export const CHASSIS_LIST = [
       turnRate: 2.45,
       cargoMassFactor: 0.35,
       bonusLight: 1,
-      bonusCrystalChance: 0.45,
-      bonusLaserMult: 1.5
+      bonusCrystalChance: 0.45
     }
   },
   {
@@ -108,7 +108,7 @@ export const CHASSIS_LIST = [
     tag: 'PROTOTYPE',
     desc: 'Halo-ring prestige courier with high thrust, dual-tier floodlight, crystal radar, and +20% ₵ pay.',
     uniqueBuff: { name: 'AEGIS PHASE SHIELD', desc: '-35% hull damage from impacts, alien fire & tentacles' },
-    costCrystals: 320,
+    costCrystals: 100,
     stats: {
       thrust: 176,
       maxFuel: 145,
@@ -233,6 +233,19 @@ export const PERK_POOL = [
       run.perks.pointDefense = true;
       run.laserPowerMult = (run.laserPowerMult ?? 1.0) * 0.65;
     }
+  },
+  {
+    id: 'faraday',
+    name: 'FARADAY MESH',
+    tag: 'SHIELD',
+    boon: 'Immune to Electrical Storm EMP outages & -25% reentry heat',
+    curse: '-12% thruster power',
+    desc: 'Immune to Electrical Storm EMPs & -25% reentry heat, but -12% thrust.',
+    apply: (run) => {
+      run.perks.faraday = true;
+      run.heatShieldMult = (run.heatShieldMult ?? 1.0) * 0.75;
+      run.thrustMult *= 0.88;
+    }
   }
 ];
 
@@ -270,7 +283,7 @@ export const WORKSHOP_UPGRADES = [
   {
     id: 'hull',
     name: 'HULL ARMOR',
-    desc: '+25 max hull & -14% alien/tentacle dmg',
+    desc: '+25 max hull, -14% alien/tentacle dmg & EMP',
     baseCost: 70,
     stepCost: 55,
     maxLevel: 5,
