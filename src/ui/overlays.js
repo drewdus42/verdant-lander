@@ -373,9 +373,55 @@ function buildBasePanel(panel, engine, toastFn) {
         <span style="color: var(--accent-amber)">${rs.credits} ₵</span>
       </div>
       <div class="grid-cards" id="workshop-grid"></div>
+
+      <div class="section-head" style="margin-top: 10px;">
+        <span>CHASSIS BUFF &amp; APPLIED PERKS</span>
+        <span>${rs.perkList.length + (ch.uniqueBuff ? 1 : 0)} ACTIVE</span>
+      </div>
+      <div class="grid-cards" id="workshop-perks-grid"></div>
     `;
 
     drawChassisPreview(body.querySelector('#workshop-lander-preview'), engine, ch.id, true);
+
+    const wpGrid = body.querySelector('#workshop-perks-grid');
+    if (ch.uniqueBuff) {
+      const bCard = document.createElement('div');
+      bCard.className = 'card selected';
+      bCard.style.cursor = 'default';
+      bCard.innerHTML = `
+        <div class="card-header">
+          <span>★ ${ch.uniqueBuff.name}</span>
+          <span class="card-tag surface">CHASSIS BUFF</span>
+        </div>
+        <div class="card-desc" style="color: var(--accent-green);">${ch.uniqueBuff.desc}</div>
+      `;
+      wpGrid.appendChild(bCard);
+    }
+    if (rs.perkList.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'card-desc';
+      empty.textContent = 'No sector or relic perks applied yet. Clear 3 missions to ascend or recover a Heavy Relic Crate!';
+      wpGrid.appendChild(empty);
+    } else {
+      for (const pid of rs.perkList) {
+        const p = PERK_POOL.find((x) => x.id === pid);
+        if (!p) continue;
+        const pCard = document.createElement('div');
+        pCard.className = 'card';
+        pCard.style.cursor = 'default';
+        pCard.innerHTML = `
+          <div class="card-header">
+            <span>${p.name}</span>
+            <span class="card-tag cave">${p.tag}</span>
+          </div>
+          <div class="card-desc">
+            <div style="color: var(--accent-green);">▲ ${p.boon || p.desc}</div>
+            ${p.curse ? `<div style="color: #ff5c7a;">▼ ${p.curse}</div>` : ''}
+          </div>
+        `;
+        wpGrid.appendChild(pCard);
+      }
+    }
 
     const wGrid = body.querySelector('#workshop-grid');
     for (const up of WORKSHOP_UPGRADES) {
@@ -440,6 +486,7 @@ function buildBasePanel(panel, engine, toastFn) {
           <canvas class="lander-preview-canvas" width="176" height="112"></canvas>
         </div>
         <div class="card-desc">${ch.desc}</div>
+        ${ch.uniqueBuff ? `<div class="card-desc" style="color: var(--accent-green); font-weight: 700;">★ ${ch.uniqueBuff.name}: ${ch.uniqueBuff.desc}</div>` : ''}
         <div class="card-footer">
           <span>HP ${ch.stats.maxHull} · FUEL ${ch.stats.maxFuel}</span>
           <span style="color: ${equipped ? 'var(--accent-green)' : 'var(--accent-cyan)'}">
@@ -735,10 +782,13 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
       <h2 class="panel-title">DEBUG CONSOLE</h2>
       <div class="panel-subtitle">SECTOR ${rs.sector} · ${rs.chassis.name} · STORM: ${stormPhase.toUpperCase()}</div>
 
-      <div class="section-head"><span>STORMS, SECTORS &amp; QUICK ACTIONS</span><span>F9 / \`</span></div>
+      <div class="section-head"><span>RANDOM EVENTS &amp; QUICK ACTIONS</span><span>F9 / \`</span></div>
       <div class="btn-row">
-        <button class="px-btn px-btn-danger" id="dbg-storm">☄ SPAWN METEOR STORM</button>
-        <button class="px-btn px-btn-secondary" id="dbg-stop-storm">CLEAR STORM</button>
+        <button class="px-btn px-btn-danger" id="dbg-storm">☄ METEOR STORM</button>
+        <button class="px-btn px-btn-danger" id="dbg-pods">👾 ALIEN PODS</button>
+        <button class="px-btn px-btn-danger" id="dbg-tentacles">🐙 TENTACLES</button>
+        <button class="px-btn px-btn-amber" id="dbg-zerog">⚡ ZERO-G STORM</button>
+        <button class="px-btn px-btn-secondary" id="dbg-stop-storm">CLEAR EVENT</button>
       </div>
       <div class="btn-row">
         <button class="px-btn px-btn-amber" id="dbg-next-sec">NEXT SECTOR (${rs.sector + 1})</button>
@@ -781,13 +831,30 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
   panel.querySelector('#dbg-storm').addEventListener('click', () => {
     engine.audio.playClick();
     engine.resumeFromOverlay();
-    engine.triggerMeteorStorm(true);
+    engine.triggerRandomEvent('meteor_storm', true);
+  });
+
+  panel.querySelector('#dbg-pods').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.resumeFromOverlay();
+    engine.triggerRandomEvent('alien_invasion', true);
+  });
+
+  panel.querySelector('#dbg-tentacles').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.resumeFromOverlay();
+    engine.triggerRandomEvent('tentacle_infestation', true);
+  });
+
+  panel.querySelector('#dbg-zerog').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.resumeFromOverlay();
+    engine.triggerRandomEvent('gravity_storm', true);
   });
 
   panel.querySelector('#dbg-stop-storm').addEventListener('click', () => {
     engine.audio.playClick();
-    engine.stopMeteorStorm();
-    toastFn?.('METEOR STORM CLEARED', false);
+    engine.clearActiveEvent(false);
     refresh();
   });
 

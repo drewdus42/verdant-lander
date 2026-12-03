@@ -599,6 +599,41 @@ function drawValkyrieChassis(ctx, time) {
 function drawCargo(ctx, x, y, style) {
   ctx.save();
   ctx.translate(x, y);
+  if (style === 'boulder') {
+    // Heavy faceted synth-slate boulder
+    ctx.fillStyle = '#4a3d66';
+    ctx.strokeStyle = '#14082b';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(-4.8, 0.8);
+    ctx.lineTo(-3.4, -3.8);
+    ctx.lineTo(1.2, -4.6);
+    ctx.lineTo(4.9, -1.4);
+    ctx.lineTo(3.8, 3.8);
+    ctx.lineTo(-1.8, 4.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#736196';
+    ctx.beginPath();
+    ctx.moveTo(-3.1, -3.2);
+    ctx.lineTo(1.0, -4.0);
+    ctx.lineTo(3.6, -1.2);
+    ctx.lineTo(-0.4, -0.4);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#9aa5b8';
+    ctx.lineWidth = 0.6;
+    ctx.beginPath();
+    ctx.moveTo(-2.6, -2.8);
+    ctx.lineTo(0.8, -3.5);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
   const styles = {
     standard: { body: '#ff9636', dark: '#9e2e5c', hi: '#fff08a' },
     fragile: { body: '#00f2ad', dark: '#0b6e78', hi: '#c2ffef' },

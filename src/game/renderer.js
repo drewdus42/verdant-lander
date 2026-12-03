@@ -566,13 +566,13 @@ export class PixelRenderer {
     this.drawWaterfalls(ctx, world, camX, camY, viewW, viewH, time);
 
     this.drawProps(ctx, world, camX, camY, viewW, viewH, time);
-    if (state.mysteryCrate && !state.mysteryCrate.pickedUp && !state.mysteryCrate.delivered) {
-      this.drawMysteryCrate(ctx, state.mysteryCrate, time);
-    }
     if (state.alienPods && state.alienPods.length > 0) {
       this.drawAlienPods(ctx, state.alienPods, time);
     }
-    this.drawPads(ctx, world, camX, camY, viewW, viewH, time, activeMission);
+    this.drawPads(ctx, world, camX, camY, viewW, viewH, time, activeMission, state.activeEvent);
+    if (state.worldObjects && state.worldObjects.length > 0) {
+      this.drawWorldObjects(ctx, state, camX, camY, viewW, viewH, time);
+    }
     this.drawHarvestBeams(ctx, state.harvestBeams, time);
     if (state.defenseBeams && state.defenseBeams.length > 0) {
       this.drawHarvestBeams(ctx, state.defenseBeams, time);
@@ -598,12 +598,19 @@ export class PixelRenderer {
     this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, true);
     this.drawPonds(ctx, world, camX, camY, viewW, viewH, time, true);
 
-    this.drawPopups(ctx, state.popups);
-
     ctx.restore();
 
     if (caveBlend > 0.1) {
       this.drawCaveLighting(ctx, cssW, cssH, lander, camX, camY, worldToCss, caveBlend, runStats, world, time);
+    }
+
+    // Emissive world-space floating popups rendered AFTER cave darkness so words always glow clearly!
+    if (state.popups && state.popups.length > 0) {
+      ctx.save();
+      ctx.scale(worldToCss, worldToCss);
+      ctx.translate(-camX, -camY);
+      this.drawPopups(ctx, state.popups);
+      ctx.restore();
     }
 
     if (state.mode === 'playing') {
@@ -1338,7 +1345,7 @@ export class PixelRenderer {
     }
   }
 
-  drawPads(ctx, world, camX, camY, viewW, viewH, time, activeMission) {
+  drawPads(ctx, world, camX, camY, viewW, viewH, time, activeMission, activeEvent = null) {
     const pulse = Math.sin(time * 5.5) > 0;
     for (const pad of world.pads) {
       const padMargin = pad.isBase ? 95 : 50;
@@ -1357,17 +1364,15 @@ export class PixelRenderer {
       let isTarget = false;
 
       let isPickupPad = false;
-      if (activeMission && activeMission.type !== 'invasion') {
-        if (activeMission.type === 'tentacles') {
-          if (activeMission.toPadId === pad.id) {
-            glowCol = '#ff3864';
-            label = 'INFESTED';
-            isTarget = true;
-          }
-        } else if (activeMission.type === 'multi_pickup') {
-          const collected = activeMission.collectedPadIds || [];
+      if (activeEvent && activeEvent.type === 'tentacle_infestation' && activeEvent.padId === pad.id) {
+        glowCol = '#ff3864';
+        label = 'INFESTED';
+        isTarget = true;
+      } else if (activeMission) {
+        if (activeMission.type === 'multi_pickup') {
+          const delivered = activeMission.deliveredPadIds || [];
           const sources = activeMission.sourcePadIds || [];
-          if (!activeMission.pickedUp && sources.includes(pad.id) && !collected.includes(pad.id)) {
+          if (!activeMission.pickedUp && sources.includes(pad.id) && !delivered.includes(pad.id)) {
             glowCol = PALETTE.padGlowActive;
             label = 'PICKUP';
             isTarget = true;
@@ -1411,14 +1416,6 @@ export class PixelRenderer {
         ctx.lineTo(pad.x + 4, pad.y - 20 + bob);
         ctx.stroke();
         ctx.restore();
-
-        if (isPickupPad) {
-          if (activeMission.type === 'colonist' || activeMission.type === 'thrill_seeker') {
-            this.sprites.drawColonist(ctx, pad.leftPx + 10, pad.y, time);
-          } else {
-            this.sprites.drawCargo(ctx, pad.leftPx + 10, pad.y - 2.6, activeMission.cargoStyle);
-          }
-        }
       }
 
       if (label || pad.isBase) {
@@ -1435,13 +1432,40 @@ export class PixelRenderer {
     }
   }
 
+  drawWorldObjects(ctx, state, camX, camY, viewW, viewH, time) {
+    const l = state.lander;
+    const nearAttach = state.getNearbyAttachable ? state.getNearbyAttachable() : null;
+    for (const obj of state.worldObjects) {
+      if (obj.destroyed || obj.attached) continue;
+      if (obj.x < camX - 30 || obj.x > camX + viewW + 30 || obj.y < camY - 30 || obj.y > camY + viewH + 30) continue;
+
+      if (obj.kind === 'relic_crate') {
+        this.drawMysteryCrate(ctx, obj, time);
+      } else if (obj.isPassenger) {
+        this.sprites.drawColonist(ctx, obj.x, obj.y + 4.2, time);
+      } else {
+        this.sprites.drawCargo(ctx, obj.x, obj.y, obj.cargoStyle);
+      }
+
+      // Highlight ring when lander is within winch attach range!
+      if (nearAttach && nearAttach.id === obj.id && !l.crashed) {
+        const pulse = 0.6 + Math.sin(time * 8) * 0.35;
+        ctx.save();
+        ctx.strokeStyle = `rgba(0, 245, 255, ${pulse.toFixed(2)})`;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(obj.x, obj.y, (obj.r || 4.5) + 4.2, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
   drawHangingCargo(ctx, state) {
     const cb = state.cargoBody;
-    const m = state.activeMission;
-    const carryingMission = Boolean(m && m.pickedUp && m.type !== 'invasion' && m.type !== 'tentacles');
-    const carryingCrate = Boolean(state.mysteryCrate && state.mysteryCrate.pickedUp && !state.mysteryCrate.delivered);
-    if (!cb || !cb.active || (!carryingMission && !carryingCrate)) return;
-    const style = carryingMission ? m.cargoStyle : 'relic';
+    const att = state.attachedObj;
+    if (!cb || !cb.active || !att || att.destroyed) return;
+    const style = att.cargoStyle || 'standard';
 
     const ax = cb.ax;
     const ay = cb.ay;
@@ -1495,6 +1519,51 @@ export class PixelRenderer {
 
     // Delivery package now hangs dynamically on a short rope (drawn in drawHangingCargo)
     this.sprites.drawLander(ctx, lander.chassisId, lander.leftFlame, lander.rightFlame, time, null);
+
+    // Progressive hull cracks, scorch marks & wear-and-tear as lander takes damage!
+    const dmgFrac = 1 - Math.max(0, lander.hull / Math.max(1, lander.maxHull));
+    if (dmgFrac > 0.14) {
+      ctx.save();
+      ctx.strokeStyle = '#120624';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 0.75;
+
+      // Tier 1 crack (light damage > 14%)
+      ctx.beginPath();
+      ctx.moveTo(-3.2, -3.5);
+      ctx.lineTo(-1.4, -1.6);
+      ctx.lineTo(-2.2, 0.2);
+      ctx.stroke();
+
+      // Tier 2 cracks + scorch spot (moderate damage > 38%)
+      if (dmgFrac > 0.38) {
+        ctx.fillStyle = 'rgba(18, 6, 36, 0.42)';
+        ctx.beginPath();
+        ctx.arc(2.4, -1.8, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(3.4, -4.0);
+        ctx.lineTo(1.8, -1.5);
+        ctx.lineTo(2.9, 0.8);
+        ctx.lineTo(1.5, 2.2);
+        ctx.stroke();
+      }
+
+      // Tier 3 severe fractures + glowing orange structural fissure (> 65% damage)
+      if (dmgFrac > 0.65) {
+        ctx.strokeStyle = '#ff6b35';
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(-1.2, -5.2);
+        ctx.lineTo(0.4, -2.4);
+        ctx.lineTo(-0.8, 0.6);
+        ctx.lineTo(0.8, 2.6);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -1825,6 +1894,15 @@ export class PixelRenderer {
       ctx.arc(0, 0, m.r * 0.45, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+
+      if (m.hp !== undefined && m.maxHp && m.hp < m.maxHp) {
+        const bw = 11;
+        const bh = 2.0;
+        ctx.fillStyle = 'rgba(10, 4, 24, 0.85)';
+        ctx.fillRect(m.x - bw * 0.5, m.y - m.r - 5.5, bw, bh);
+        ctx.fillStyle = '#00f5ff';
+        ctx.fillRect(m.x - bw * 0.5, m.y - m.r - 5.5, bw * Math.max(0, m.hp / m.maxHp), bh);
+      }
     }
   }
 
@@ -1942,6 +2020,24 @@ export class PixelRenderer {
       lctx.restore();
     }
 
+    // Firing thrusters cast a modest exhaust glow in dark caves!
+    const thrustGlow = Math.max(lander.leftFlame || 0, lander.rightFlame || 0);
+    if (thrustGlow > 0.04) {
+      const sin = Math.sin(lander.angle);
+      const cos = Math.cos(lander.angle);
+      const gx = lander.x - sin * 9;
+      const gy = lander.y + cos * 9;
+      const tr = 26 + thrustGlow * 16;
+      const gt = lctx.createRadialGradient(gx, gy, 2, gx, gy, tr);
+      gt.addColorStop(0, `rgba(255,255,255,${(0.75 * thrustGlow).toFixed(2)})`);
+      gt.addColorStop(0.5, `rgba(255,255,255,${(0.35 * thrustGlow).toFixed(2)})`);
+      gt.addColorStop(1, 'rgba(255,255,255,0)');
+      lctx.fillStyle = gt;
+      lctx.beginPath();
+      lctx.arc(gx, gy, tr, 0, Math.PI * 2);
+      lctx.fill();
+    }
+
     for (const beam of world.skylightBeams) {
       const by = (beam.topY + beam.bottomY) * 0.5;
       const br = 82;
@@ -1976,6 +2072,22 @@ export class PixelRenderer {
       lctx.beginPath();
       lctx.arc(domeCx, domeCy, 32, 0, Math.PI * 2);
       lctx.fill();
+
+      // Emissive blinking pad beacon lights: punch small bright cutouts so they shine & cast light in caves!
+      const blinkOn = Math.sin(time * 5.5) > 0;
+      const beaconR = blinkOn ? 15 : 9;
+      const beaconAlpha = blinkOn ? 0.92 : 0.45;
+      for (const bx of [pad.leftPx - 1.5, pad.rightPx + 1.5]) {
+        const by = pad.y - 7.6;
+        const gb = lctx.createRadialGradient(bx, by, 1.5, bx, by, beaconR);
+        gb.addColorStop(0, 'rgba(255,255,255,1)');
+        gb.addColorStop(0.4, `rgba(255,255,255,${beaconAlpha})`);
+        gb.addColorStop(1, 'rgba(255,255,255,0)');
+        lctx.fillStyle = gb;
+        lctx.beginPath();
+        lctx.arc(bx, by, beaconR, 0, Math.PI * 2);
+        lctx.fill();
+      }
     }
 
     for (const c of world.collectibles) {
@@ -2070,7 +2182,14 @@ export class PixelRenderer {
       const stormText = meteorStorm.phase === 'warning'
         ? `☄ METEOR STORM IN ${Math.ceil(meteorStorm.timer)}S`
         : `☄ METEOR STORM · ${Math.ceil(meteorStorm.timer)}S`;
-      this.drawHudText(ctx, stormText, w * 0.5, h - 42, pulse > 0.5 ? '#ffcf54' : '#ff3864', 'center', 12);
+      this.drawHudText(ctx, stormText, w * 0.5, h - 84, pulse > 0.5 ? '#ffcf54' : '#ff3864', 'center', 12);
+    } else if (state.activeEvent && state.activeEvent.type === 'gravity_storm') {
+      const ev = state.activeEvent;
+      const pulse = 0.55 + Math.sin(time * 9) * 0.45;
+      const gTxt = ev.phase === 'warning'
+        ? `⚡ GRAVITY STORM INBOUND (${Math.ceil(ev.timer)}s) ⚡`
+        : `⚡ ZERO-G GRAVITY STORM ACTIVE (${Math.ceil(ev.timer)}s) ⚡`;
+      this.drawHudText(ctx, gTxt, w * 0.5, h - 84, pulse > 0.5 ? '#c26bff' : '#00f5ff', 'center', 12);
     }
 
     // 1. Sleek Top-Middle Telemetry Pod (Fuel, Hull, Touchdown Status)
@@ -2168,9 +2287,9 @@ export class PixelRenderer {
         }
       } else if (activeMission.type === 'multi_pickup') {
         if (!activeMission.pickedUp) {
-          const collected = activeMission.collectedPadIds || [];
+          const delivered = activeMission.deliveredPadIds || [];
           const remaining = (activeMission.sourcePadIds || [])
-            .filter((id) => !collected.includes(id))
+            .filter((id) => !delivered.includes(id))
             .map((id) => world.pads.find((p) => p.id === id))
             .filter(Boolean);
           let best = remaining[0] || null;

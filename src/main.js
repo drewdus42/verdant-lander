@@ -21,6 +21,7 @@ const hudToast = document.getElementById('hud-toast');
 const btnPause = document.getElementById('btn-pause');
 const btnRefocus = document.getElementById('btn-refocus');
 const btnContracts = document.getElementById('btn-contracts');
+const winchBtns = Array.from(document.querySelectorAll('.winch-btn'));
 const touchControls = document.getElementById('touch-controls');
 const btnThrustLeft = document.getElementById('btn-thrust-left');
 const btnThrustRight = document.getElementById('btn-thrust-right');
@@ -51,6 +52,7 @@ function updateHud(engine) {
 
   if (!playing) {
     hudBanner.classList.add('hidden');
+    winchBtns.forEach((b) => b.classList.add('hidden'));
     btnThrustLeft.classList.remove('pressed');
     btnThrustRight.classList.remove('pressed');
     return;
@@ -66,45 +68,71 @@ function updateHud(engine) {
   btnContracts.classList.toggle('hidden', !atBase);
   updateCameraButton(engine);
 
+  // Update Attach / Detach Winch buttons above both thruster buttons
+  const ws = engine.getWinchState ? engine.getWinchState() : { mode: 'none', obj: null };
+  if (ws.mode === 'detach') {
+    const lbl = ws.obj?.kind === 'boulder' ? 'DETACH BOULDER' : ws.obj?.kind === 'relic_crate' ? 'DETACH RELIC' : 'DETACH CARGO';
+    winchBtns.forEach((b) => {
+      b.classList.remove('hidden');
+      b.classList.add('detach');
+      b.textContent = lbl;
+    });
+  } else if (ws.mode === 'attach') {
+    const lbl = ws.obj?.kind === 'boulder' ? 'ATTACH BOULDER' : ws.obj?.kind === 'relic_crate' ? 'ATTACH RELIC' : ws.obj?.isPassenger ? 'BOARD PASSENGER' : 'ATTACH CARGO';
+    winchBtns.forEach((b) => {
+      b.classList.remove('hidden', 'detach');
+      b.textContent = lbl;
+    });
+  } else {
+    winchBtns.forEach((b) => b.classList.add('hidden'));
+  }
+
   const m = engine.activeMission;
-  const crateSuffix = engine.mysteryCrate && engine.mysteryCrate.pickedUp && !engine.mysteryCrate.delivered
-    ? ' · ★ RELIC CRATE ABOARD'
+  const att = engine.attachedObj;
+  const relicSuffix = att && att.kind === 'relic_crate' ? ' · ★ RELIC CRATE ABOARD' : '';
+  const ev = engine.activeEvent;
+  const evPrefix = ev
+    ? ev.type === 'alien_invasion'
+      ? `⚠ ALIEN PODS (${engine.alienPods.filter((p) => !p.destroyed).length} LEFT) · `
+      : ev.type === 'tentacle_infestation'
+        ? `⚠ TENTACLES @ ${ev.padName} (${engine.padTentacles.filter((t) => !t.destroyed).length} LEFT) · `
+        : ''
     : '';
+
   if (m) {
     hudBanner.classList.remove('hidden');
-    if (m.type === 'invasion') {
-      hudBanner.textContent = `INVASION: DESTROY ALIEN PODS (${m.podsDestroyed || 0}/${m.podCount || 3}) · LAND NEAR PODS${crateSuffix}`;
-    } else if (m.type === 'tentacles') {
-      hudBanner.textContent = `INFESTATION @ ${m.toName}: TENTACLES CLEARED (${m.tentaclesCleared || 0}/${m.tentacleCount || 5}) · LAND & LASER${crateSuffix}`;
-    } else if (m.type === 'multi_pickup') {
-      const got = (m.collectedPadIds || []).length;
+    if (m.type === 'multi_pickup') {
+      const done = (m.deliveredPadIds || []).length;
       const total = (m.sourcePadIds || []).length || 3;
       if (!m.pickedUp) {
-        hudBanner.textContent = `MULTI-PICKUP (${got}/${total}): COLLECT CARGO FROM HIGHLIGHTED PADS${crateSuffix}`;
+        hudBanner.textContent = `${evPrefix}MULTI-PICKUP (${done}/${total} DELIVERED): ATTACH CARGO AT HIGHLIGHTED PAD${relicSuffix}`;
       } else {
-        hudBanner.textContent = `DELIVER ALL ${total} CRATES TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} ₵)${crateSuffix}`;
+        hudBanner.textContent = `${evPrefix}DELIVER CRATE (${done + 1}/${total}) TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} ₵)${relicSuffix}`;
       }
     } else if (m.type === 'thrill_seeker') {
       if (!m.pickedUp) {
-        hudBanner.textContent = `PICKUP: ${m.title} @ ${m.fromName}${crateSuffix}`;
+        hudBanner.textContent = `${evPrefix}PICKUP: ${m.title} @ ${m.fromName} (PRESS ATTACH)${relicSuffix}`;
       } else {
-        hudBanner.textContent = `THRILL RIDE -> ${m.toName} · FLIPS ${m.flips || 0} · HANG ${(m.hangTime || 0).toFixed(1)}s (+${m.stuntBonus || 0} ₵)${crateSuffix}`;
+        hudBanner.textContent = `${evPrefix}THRILL RIDE -> ${m.toName} · FLIPS ${m.flips || 0} · HANG ${(m.hangTime || 0).toFixed(1)}s (+${m.stuntBonus || 0} ₵)${relicSuffix}`;
       }
     } else if (m.explosive) {
       if (!m.pickedUp) {
-        hudBanner.textContent = `PICKUP DYNAMITE: ${m.title} @ ${m.fromName}${crateSuffix}`;
+        hudBanner.textContent = `${evPrefix}PICKUP DYNAMITE: ${m.title} @ ${m.fromName} (PRESS ATTACH)${relicSuffix}`;
       } else {
-        hudBanner.textContent = `⚠ DYNAMITE -> ${m.toName} (NO HITS! +${Math.round(m.reward * rs.payoutMult)} ₵)${crateSuffix}`;
+        hudBanner.textContent = `${evPrefix}⚠ DYNAMITE -> ${m.toName} (NO HITS / NO AIR DROP! +${Math.round(m.reward * rs.payoutMult)} ₵)${relicSuffix}`;
       }
     } else if (!m.pickedUp) {
-      hudBanner.textContent = `PICKUP: ${m.title} @ ${m.fromName}${crateSuffix}`;
+      hudBanner.textContent = `${evPrefix}PICKUP: ${m.title} @ ${m.fromName} (PRESS ATTACH)${relicSuffix}`;
     } else {
       const timerTxt = m.departedStartPad ? ` · ${(m.flightTime || 0).toFixed(1)}s` : '';
-      hudBanner.textContent = `DELIVER TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} ₵${timerTxt})${crateSuffix}`;
+      hudBanner.textContent = `${evPrefix}DELIVER TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} ₵${timerTxt})${relicSuffix}`;
     }
-  } else if (crateSuffix) {
+  } else if (relicSuffix) {
     hudBanner.classList.remove('hidden');
-    hudBanner.textContent = '★ HEAVY RELIC CRATE ABOARD! RETURN TO BASE TO OPEN OR SELL (50 ₵)';
+    hudBanner.textContent = `${evPrefix}★ HEAVY RELIC CRATE ABOARD! RETURN TO BASE TO OPEN OR SELL (50 ₵)`;
+  } else if (evPrefix) {
+    hudBanner.classList.remove('hidden');
+    hudBanner.textContent = `${evPrefix}LASER OR DROP BOULDERS FOR ◆ CRYSTALS!`;
   } else if (rs.sectorDeliveries >= rs.sectorQuota) {
     hudBanner.classList.remove('hidden');
     hudBanner.textContent = 'QUOTA MET! LAND AT BASE TO UPGRADE & ASCEND';
@@ -269,6 +297,13 @@ btnContracts.addEventListener('click', (e) => {
   e.stopPropagation();
   engine.audio.playClick();
   engine.openBaseHangar();
+});
+winchBtns.forEach((b) => {
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    engine.toggleWinch();
+  });
 });
 
 // Responsive Resize Handling — Portrait, Landscape, Split-Screen, & Foldables!

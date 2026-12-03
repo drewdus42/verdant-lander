@@ -65,8 +65,13 @@ export class GameEngine {
     this.harvestCd = 0;
     this.pointDefenseCd = 0;
 
-    // Rotating Base mission board (3 options at a time), Alien Drop Pods, Alien Plasma Bolts, Pad Tentacles, Mystery Crate, Reentry glow & Stunts
+    // Rotating Base mission board (3 options at a time), Winch World Objects (cargo/relics/boulders),
+    // Unified Random Events (meteor_storm, alien_invasion, tentacle_infestation, gravity_storm), Reentry & Stunts
     this.offeredContractIds = [];
+    this.worldObjects = [];
+    this.attachedObj = null;
+    this.activeEvent = null;
+    this.eventCooldown = 44;
     this.alienPods = [];
     this.alienBolts = [];
     this.padTentacles = [];
@@ -158,6 +163,8 @@ export class GameEngine {
         .map((c) => ({ id: c.id, x: c.x, y: c.y, bobPhase: c.bobPhase })),
       contracts: this.contracts,
       offeredContractIds: this.offeredContractIds,
+      worldObjects: this.worldObjects.filter((o) => !o.destroyed),
+      attachedObjId: this.attachedObj ? this.attachedObj.id : null,
       alienPods: this.alienPods,
       padTentacles: this.padTentacles,
       mysteryCrate: this.mysteryCrate,
@@ -247,6 +254,15 @@ export class GameEngine {
     if (this.offeredContractIds.length === 0) {
       this.rollOfferedContracts(3);
     }
+    this.worldObjects = Array.isArray(snap.worldObjects) ? snap.worldObjects : [];
+    this.attachedObj = snap.attachedObjId
+      ? this.worldObjects.find((o) => o.id === snap.attachedObjId && !o.destroyed) || null
+      : null;
+    if (this.worldObjects.filter((o) => o.kind === 'boulder' && !o.destroyed).length === 0) {
+      this.spawnBoulders(7);
+    }
+    this.activeEvent = null;
+    this.eventCooldown = 36 + Math.random() * 24;
     this.alienPods = Array.isArray(snap.alienPods) ? snap.alienPods : [];
     this.alienBolts = [];
     this.defenseBeams = [];
@@ -408,7 +424,7 @@ export class GameEngine {
     const ax = l.x - Math.sin(l.angle) * 4.2;
     const ay = l.y + Math.cos(l.angle) * 4.2;
     this.cargoBody = {
-      active: Boolean(this.activeMission && this.activeMission.pickedUp),
+      active: Boolean(this.attachedObj && !this.attachedObj.destroyed),
       ax,
       ay,
       x: ax,
@@ -422,12 +438,16 @@ export class GameEngine {
   loadSector(sectorNum, isTitlePreview = false) {
     this.runStats.sector = sectorNum;
     this.runStats.sectorDeliveries = 0;
-    this.runStats.sectorQuota = sectorNum === 1 ? 2 : Math.min(4, 2 + Math.floor(sectorNum / 2));
+    this.runStats.sectorQuota = 3;
 
     this.world = generateSector(sectorNum);
     this.renderer.bakeWorldTerrain(this.world);
     this.contracts = generateSectorContracts(this.world, sectorNum);
     this.activeMission = null;
+    this.worldObjects = [];
+    this.attachedObj = null;
+    this.activeEvent = null;
+    this.eventCooldown = 42 + Math.random() * 28;
     this.alienPods = [];
     this.alienBolts = [];
     this.defenseBeams = [];
@@ -437,6 +457,7 @@ export class GameEngine {
     this.stuntTracker = { spinAcc: 0, hangAcc: 0 };
     this.rollOfferedContracts(3);
     if (!isTitlePreview) {
+      this.spawnBoulders(7);
       this.spawnMysteryCrate();
     }
     this.particles = [];
@@ -605,13 +626,220 @@ export class GameEngine {
 
     if (candidates.length === 0) return;
     const pick = candidates[Math.floor(Math.random() * candidates.length)];
-    this.mysteryCrate = {
+    const crateObj = {
+      id: `relic_${Date.now()}`,
+      kind: 'relic_crate',
       x: pick.tx * TILE_SIZE + 4,
-      y: pick.ty * TILE_SIZE - 2.6,
+      y: pick.ty * TILE_SIZE - 4.2,
+      vx: 0,
+      vy: 0,
+      r: 4.2,
+      mass: 0.48,
+      cargoStyle: 'relic',
+      explosive: false,
+      fragile: false,
       isCave: pick.isCave,
-      pickedUp: false,
-      delivered: false
+      attached: false,
+      droppedInAir: false,
+      inWater: false,
+      resting: true,
+      destroyed: false
     };
+    this.worldObjects.push(crateObj);
+    this.mysteryCrate = crateObj;
+  }
+
+  // Scatter heavy boulders across surface & caves that can be attached and dropped on alien pods/tentacles!
+  spawnBoulders(count = 7) {
+    if (!this.world) return;
+    const { cols, rows, surfaceY, shorelineDist, pads } = this.world;
+    const minTx = (shorelineDist || 30) + 10;
+    const maxTx = cols - minTx;
+    const surfaceSpots = [];
+    const caveSpots = [];
+
+    for (let tx = minTx; tx <= maxTx; tx += 4) {
+      const nearSurfPad = pads.some((p) => !p.isCave && Math.abs(tx - Math.round(p.x / TILE_SIZE)) < 10);
+      if (!nearSurfPad) {
+        let ty = 10;
+        while (ty < rows - 6 && this.world.getTile(tx, ty) === TILE.AIR) ty++;
+        if (ty < this.world.seaLevelPx / TILE_SIZE - 1 && !(this.world.getWater && this.world.getWater(tx, ty - 1) > 0)) {
+          surfaceSpots.push({ tx, ty });
+        }
+      }
+      const surf = surfaceY[tx] || 40;
+      for (let ty = surf + 12; ty < rows - 5; ty++) {
+        if (this.world.getTile(tx, ty) !== TILE.AIR &&
+            this.world.getTile(tx, ty - 1) === TILE.AIR &&
+            this.world.getTile(tx, ty - 2) === TILE.AIR &&
+            this.world.getTile(tx, ty - 3) === TILE.AIR) {
+          if (this.world.getWater && this.world.getWater(tx, ty - 1) > 0) continue;
+          const nearCavePad = pads.some((p) => Math.abs(p.x - (tx * TILE_SIZE + 4)) < 48 && Math.abs(p.y - ty * TILE_SIZE) < 32);
+          if (!nearCavePad) caveSpots.push({ tx, ty });
+          break;
+        }
+      }
+    }
+
+    surfaceSpots.sort(() => Math.random() - 0.5);
+    caveSpots.sort(() => Math.random() - 0.5);
+    const chosen = [];
+    const addFrom = (arr, limit) => {
+      for (const s of arr) {
+        if (chosen.length >= limit) break;
+        if (chosen.some((c) => Math.hypot(c.tx - s.tx, c.ty - s.ty) < 16)) continue;
+        chosen.push(s);
+      }
+    };
+    addFrom(surfaceSpots, Math.min(count, 4));
+    addFrom(caveSpots, count);
+    addFrom(surfaceSpots, count);
+
+    chosen.forEach((s, i) => {
+      this.worldObjects.push({
+        id: `boulder_${i}_${Date.now()}`,
+        kind: 'boulder',
+        x: s.tx * TILE_SIZE + 4,
+        y: s.ty * TILE_SIZE - 5.2,
+        vx: 0,
+        vy: 0,
+        r: 5.2,
+        mass: 0.54,
+        cargoStyle: 'boulder',
+        explosive: false,
+        fragile: false,
+        attached: false,
+        droppedInAir: false,
+        inWater: false,
+        resting: true,
+        destroyed: false
+      });
+    });
+  }
+
+  getNearbyAttachable() {
+    const l = this.lander;
+    if (l.crashed || this.attachedObj) return null;
+    let best = null;
+    let bestD = 38;
+    for (const o of this.worldObjects) {
+      if (o.destroyed || o.attached) continue;
+      const d = Math.hypot(o.x - l.x, o.y - l.y);
+      if (d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  getWinchState() {
+    if (this.attachedObj && !this.attachedObj.destroyed) {
+      return { mode: 'detach', obj: this.attachedObj };
+    }
+    const near = this.getNearbyAttachable();
+    if (near) {
+      return { mode: 'attach', obj: near };
+    }
+    return { mode: 'none', obj: null };
+  }
+
+  toggleWinch() {
+    if (this.mode !== 'playing' || this.lander.crashed) return;
+    if (this.attachedObj && !this.attachedObj.destroyed) {
+      this.detachCurrentObject(false);
+      return;
+    }
+    const near = this.getNearbyAttachable();
+    if (!near) return;
+
+    near.attached = true;
+    near.resting = false;
+    near.droppedInAir = false;
+    this.attachedObj = near;
+    this.resetCargoBody();
+    this.audio.playPickup();
+
+    const l = this.lander;
+    if (near.kind === 'mission_cargo' && this.activeMission && near.missionId === this.activeMission.id) {
+      const m = this.activeMission;
+      m.pickedUp = true;
+      if (!m.departedStartPad) {
+        m.flightTime = 0;
+        m.departedStartPad = false;
+      }
+      if (m.type === 'thrill_seeker') {
+        m.flips = 0;
+        m.hangTime = 0;
+        m.stuntBonus = 0;
+        this.stuntTracker = { spinAcc: 0, hangAcc: 0 };
+      }
+      const label = m.type === 'thrill_seeker'
+        ? 'THRILL-SEEKER ABOARD!'
+        : m.type === 'colonist'
+          ? 'COLONIST ABOARD!'
+          : m.explosive
+            ? 'DYNAMITE ATTACHED!'
+            : 'CARGO ATTACHED!';
+      this.addPopup(l.x, l.y - 18, label, m.explosive ? '#ff59a3' : '#6ef3ff');
+      this.cb.onToast(`${label} DELIVER TO ${m.toName}`, false);
+    } else if (near.kind === 'relic_crate') {
+      this.addPopup(l.x, l.y - 18, 'HEAVY RELIC CRATE!', '#ffcf54');
+      this.cb.onToast('HEAVY RELIC CRATE ATTACHED! BRING TO BASE FOR A PERK OR 50 ₵!', false);
+    } else if (near.kind === 'boulder') {
+      this.addPopup(l.x, l.y - 18, 'HEAVY BOULDER ATTACHED!', '#c7d5e2');
+      this.cb.onToast('BOULDER ATTACHED! DROP IT ON ALIEN PODS OR TENTACLES TO CRUSH THEM!', false);
+    }
+    this.saveRunAutoSave();
+    this.cb.onHudUpdate(this);
+  }
+
+  detachCurrentObject(silent = false) {
+    const obj = this.attachedObj;
+    if (!obj) return;
+    const l = this.lander;
+    obj.attached = false;
+    obj.x = this.cargoBody.active ? this.cargoBody.x : l.x;
+    obj.y = this.cargoBody.active ? this.cargoBody.y : l.y + 6;
+    obj.vx = this.cargoBody.active ? this.cargoBody.vx : l.vx;
+    obj.vy = this.cargoBody.active ? this.cargoBody.vy : l.vy;
+    obj.resting = false;
+    obj.inWater = Boolean(this.getWaterAt(obj.x, obj.y));
+    obj.droppedInAir = !(l.landedPad || l.landedGround);
+
+    this.attachedObj = null;
+    this.cargoBody.active = false;
+    if (obj.kind === 'mission_cargo' && this.activeMission && obj.missionId === this.activeMission.id) {
+      this.activeMission.pickedUp = false;
+    }
+    if (!silent) {
+      this.audio.playClick();
+      this.addPopup(l.x, l.y - 16, 'DETACHED', '#ffcf54');
+    }
+    this.saveRunAutoSave();
+    this.cb.onHudUpdate(this);
+  }
+
+  abandonActiveMission(reason) {
+    if (!this.activeMission) return;
+    const mId = this.activeMission.id;
+    // Remove all remaining mission cargo objects for this mission
+    for (const o of this.worldObjects) {
+      if (o.kind === 'mission_cargo' && o.missionId === mId) {
+        o.destroyed = true;
+        if (this.attachedObj === o) {
+          this.attachedObj = null;
+          this.cargoBody.active = false;
+        }
+      }
+    }
+    this.activeMission.pickedUp = false;
+    this.activeMission = null;
+    this.rollOfferedContracts(3);
+    this.audio.playHit();
+    this.cb.onToast(reason, true);
+    this.saveRunAutoSave();
+    this.cb.onHudUpdate(this);
   }
 
   openMysteryCrate() {
@@ -652,6 +880,8 @@ export class GameEngine {
       const rx = pad.leftPx + 4 + frac * span + (Math.random() - 0.5) * 3;
       this.padTentacles.push({
         id: `tent_${i}_${Date.now()}`,
+        padId: pad.id,
+        padName: pad.name,
         x: rx,
         y: pad.y,
         len: 16 + Math.random() * 10,
@@ -669,70 +899,85 @@ export class GameEngine {
   acceptContract(contractId, silent = false) {
     const c = this.contracts.find((x) => x.id === contractId && !x.completed);
     if (!c) return false;
-    this.activeMission = c;
-    this.stuntTracker = { spinAcc: 0, hangAcc: 0 };
-    if (!c.departedStartPad) {
-      c.flightTime = 0;
-      c.departedStartPad = false;
+
+    // Clean up any previous mission cargo objects
+    for (const o of this.worldObjects) {
+      if (o.kind === 'mission_cargo') {
+        o.destroyed = true;
+        if (this.attachedObj === o) {
+          this.attachedObj = null;
+          this.cargoBody.active = false;
+        }
+      }
     }
 
-    if (c.type === 'invasion') {
-      c.pickedUp = true;
-      c.podsDestroyed = 0;
-      c.departedStartPad = false;
-      this.padTentacles = [];
-      this.spawnAlienPods(c.podCount || 3);
-      this.cargoBody.active = Boolean(this.mysteryCrate?.pickedUp && !this.mysteryCrate.delivered);
-      if (!silent) {
-        this.audio.playWarning();
-        this.cb.onToast('COMBAT LASER EQUIPPED! LAND NEAR EACH ALIEN POD TO LASER IT!', true);
+    this.activeMission = c;
+    c.pickedUp = false;
+    c.departedStartPad = false;
+    c.flightTime = 0;
+    this.stuntTracker = { spinAcc: 0, hangAcc: 0 };
+
+    if (c.type === 'multi_pickup') {
+      c.deliveredPadIds = Array.isArray(c.deliveredPadIds) ? c.deliveredPadIds : [];
+      c.collectedPadIds = [...c.deliveredPadIds];
+      for (const pid of c.sourcePadIds) {
+        if (c.deliveredPadIds.includes(pid)) continue;
+        const pad = this.world.pads.find((p) => p.id === pid);
+        if (!pad) continue;
+        this.worldObjects.push({
+          id: `cargo_${c.id}_${pid}`,
+          kind: 'mission_cargo',
+          missionId: c.id,
+          sourcePadId: pid,
+          x: pad.leftPx + 10,
+          y: pad.y - 4.2,
+          vx: 0,
+          vy: 0,
+          r: 4.2,
+          mass: c.mass || 0.22,
+          cargoStyle: c.cargoStyle || 'standard',
+          explosive: false,
+          fragile: false,
+          attached: false,
+          droppedInAir: false,
+          inWater: false,
+          resting: true,
+          destroyed: false
+        });
       }
-    } else if (c.type === 'tentacles') {
-      c.pickedUp = true;
-      c.tentaclesCleared = 0;
-      c.departedStartPad = false;
-      this.alienPods = [];
-      const targetPad = this.world.pads.find((p) => p.id === c.toPadId);
-      this.spawnPadTentacles(targetPad, c.tentacleCount || 5);
-      this.cargoBody.active = Boolean(this.mysteryCrate?.pickedUp && !this.mysteryCrate.delivered);
-      if (!silent) {
-        this.audio.playWarning();
-        this.cb.onToast(`COMBAT LASER EQUIPPED! LAND AT ${c.toName} TO BURN OFF THE TENTACLES!`, true);
-      }
-    } else if (c.type === 'multi_pickup') {
-      this.alienPods = [];
-      this.padTentacles = [];
-      c.collectedPadIds = Array.isArray(c.collectedPadIds) ? c.collectedPadIds : [];
-      c.pickedUp = c.collectedPadIds.length > 0;
-      this.resetCargoBody();
     } else {
-      this.alienPods = [];
-      this.padTentacles = [];
-      // If lander is ALREADY sitting on the origin pad, auto-load cargo/passenger immediately!
-      if (this.lander.landedPad && this.lander.landedPad.id === c.fromPadId && !c.pickedUp) {
-        c.pickedUp = true;
-        c.flightTime = 0;
-        c.departedStartPad = false;
-        if (c.type === 'thrill_seeker') {
-          c.flips = 0;
-          c.hangTime = 0;
-          c.stuntBonus = 0;
-        }
-        this.resetCargoBody();
-        if (!silent) {
-          this.audio.playPickup();
-          const msg = c.type === 'thrill_seeker'
-            ? 'THRILL-SEEKER ABOARD!'
-            : c.explosive
-              ? 'DYNAMITE LOADED — HANDLE WITH CARE!'
-              : 'CARGO LOADED!';
-          this.addPopup(this.lander.x, this.lander.y - 16, msg, c.explosive ? '#ff59a3' : '#6ef3ff');
-        }
+      const fromPad = this.world.pads.find((p) => p.id === c.fromPadId);
+      if (fromPad) {
+        this.worldObjects.push({
+          id: `cargo_${c.id}`,
+          kind: 'mission_cargo',
+          missionId: c.id,
+          sourcePadId: fromPad.id,
+          x: fromPad.leftPx + 10,
+          y: fromPad.y - 4.2,
+          vx: 0,
+          vy: 0,
+          r: 4.2,
+          mass: c.mass || 0.2,
+          cargoStyle: c.cargoStyle || 'standard',
+          explosive: Boolean(c.explosive),
+          fragile: Boolean(c.fragile),
+          isPassenger: c.type === 'colonist' || c.type === 'thrill_seeker',
+          attached: false,
+          droppedInAir: false,
+          inWater: false,
+          resting: true,
+          destroyed: false
+        });
       }
     }
+
+    if (!silent) {
+      this.cb.onToast(`CONTRACT ACCEPTED: ${c.title} — PRESS ATTACH AT ${c.fromName}`, false);
+    }
+    this.saveRunAutoSave();
     this.cb.onHudUpdate(this);
     this.syncMusicState();
-    if (!silent) this.saveRunAutoSave();
     return true;
   }
 
@@ -1060,6 +1305,12 @@ export class GameEngine {
   }
 
   handleKeyDown(code) {
+    if (code === 'KeyE' || code === 'KeyF') {
+      if (this.mode === 'playing') {
+        this.toggleWinch();
+      }
+      return;
+    }
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space', 'KeyA', 'KeyD', 'KeyW'].includes(code)) {
       this.audio.unlock();
       if (this.mode === 'playing' && this.camera.freeLook) {
@@ -1172,7 +1423,17 @@ export class GameEngine {
 
     this.updateLanderPhysics(dt);
     this.updateCargoRope(dt);
+    this.updateWorldObjects(dt);
+    this.updateRandomEvents(dt);
     this.updateThrillSeeker(dt);
+
+    // Trigger HUD update immediately whenever Attach/Detach winch availability changes!
+    const ws = this.getWinchState();
+    const wKey = `${ws.mode}:${ws.obj ? ws.obj.id : ''}`;
+    if (wKey !== this._lastWinchKey) {
+      this._lastWinchKey = wKey;
+      this.cb.onHudUpdate(this);
+    }
     this.updateAlienPods(dt);
     this.updateMeteorStorm(dt);
     this.updatePropInteractions(dt);
@@ -1249,20 +1510,10 @@ export class GameEngine {
     const both = left && right;
     const anyThrust = left || right;
 
-    // Compute cargo mass multiplier (multi-pad scales gently per collected crate + heavy mystery relic crate!)
-    const mActive = this.activeMission;
-    let cargoMass = 0;
-    if (mActive && mActive.pickedUp) {
-      if (mActive.type === 'multi_pickup') {
-        const count = Math.max(1, (mActive.collectedPadIds || []).length);
-        cargoMass = mActive.mass * count * this.runStats.cargoMassMult;
-      } else {
-        cargoMass = mActive.mass * this.runStats.cargoMassMult;
-      }
-    }
-    if (this.mysteryCrate && this.mysteryCrate.pickedUp && !this.mysteryCrate.delivered) {
-      cargoMass += 0.48 * this.runStats.cargoMassMult;
-    }
+    // Compute cargo mass multiplier from currently attached winch object (mission cargo, relic crate, or boulder!)
+    const cargoMass = this.attachedObj && !this.attachedObj.destroyed
+      ? (this.attachedObj.mass || 0.25) * this.runStats.cargoMassMult
+      : 0;
     const totalMass = 1 + cargoMass;
     const thrustPower = (ch.thrust * this.runStats.thrustMult) / totalMass;
 
@@ -1385,6 +1636,55 @@ export class GameEngine {
       }
 
       this.spawnThrusterParticles(l, thrustMag);
+
+      // Low-altitude thruster wash kicks up surface dust poofs!
+      if (!l.landedPad && !l.landedGround && !l.inWater && this.world) {
+        const txBase = Math.floor(l.x / TILE_SIZE);
+        const startTy = Math.floor((l.y + 6) / TILE_SIZE);
+        for (let dy = 0; dy <= 3; dy++) {
+          const ty = startTy + dy;
+          const tile = this.world.getTile(txBase, ty);
+          if (tile !== TILE.AIR) {
+            const groundY = ty * TILE_SIZE;
+            const clearance = groundY - (l.y + 6);
+            if (clearance >= 0 && clearance < 26 && Math.random() < (0.55 - clearance * 0.014) * thrustMag) {
+              const dir = Math.random() < 0.5 ? -1 : 1;
+              const dustCol = tile === TILE.SAND ? '#e3b587' : '#c7d5e2';
+              this.particles.push({
+                x: l.x + dir * (2 + Math.random() * 5),
+                y: groundY - 1.5,
+                vx: dir * (20 + Math.random() * 28),
+                vy: -(4 + Math.random() * 10),
+                life: 0.28 + Math.random() * 0.22,
+                maxLife: 0.5,
+                size: 1.8 + Math.random() * 1.1,
+                color: dustCol
+              });
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    // MK-4 Solar Saucer unique buff: passive fuel regeneration in surface sunlight!
+    if (ch.solarRegen && !l.inWater && l.y < 46 * TILE_SIZE && l.fuel < l.maxFuel) {
+      l.fuel = Math.min(l.maxFuel, l.fuel + ch.solarRegen * dt);
+    }
+
+    // Damaged hull sparks/smoke wisps when hull is below 45%
+    const hullFrac = l.hull / Math.max(1, l.maxHull);
+    if (hullFrac < 0.45 && Math.random() < (0.45 - hullFrac) * 0.55) {
+      this.particles.push({
+        x: l.x + (Math.random() - 0.5) * 9,
+        y: l.y + (Math.random() - 0.5) * 6,
+        vx: l.vx * 0.2 + (Math.random() - 0.5) * 18,
+        vy: l.vy * 0.2 - 8 - Math.random() * 14,
+        life: 0.26 + Math.random() * 0.22,
+        maxLife: 0.48,
+        size: Math.random() < 0.4 ? 1.5 : 1.1,
+        color: Math.random() < 0.45 ? '#ff9d3b' : '#52406e'
+      });
     }
 
     this.audio.updateThruster(thrustMag);
@@ -1435,8 +1735,9 @@ export class GameEngine {
       }
     }
 
-    // Lunar Gravity (partially offset by gentle buoyancy underwater so lander sinks smoothly)
-    l.vy += (submerged ? GRAVITY * 0.62 : GRAVITY) * dt;
+    // Lunar Gravity (goes to 0 during a Zero-G Gravity Storm; partially offset by buoyancy underwater)
+    const curGravity = this.isZeroGravity() ? 0 : GRAVITY;
+    l.vy += (submerged ? curGravity * 0.62 : curGravity) * dt;
 
     // Gentle Surface Wind in lower atmosphere (fades out cleanly as you ascend into space; none underwater!)
     if (!submerged && l.y < 48 * TILE_SIZE && l.y > -260) {
@@ -1476,9 +1777,10 @@ export class GameEngine {
     }
 
     // High-speed atmospheric reentry plasma glow, embers & thermal hull drain!
+    const reentryThresh = 184 * (ch.reentryThresholdMult || 1.0);
     const atmoDensity = l.y < -360 ? 0 : l.y > -60 ? 1 : (l.y + 360) / 300;
-    const targetReentry = !submerged && !l.landedPad && !l.landedGround && spd > 184
-      ? Math.min(1, (spd - 184) / 76) * atmoDensity
+    const targetReentry = !submerged && !l.landedPad && !l.landedGround && spd > reentryThresh
+      ? Math.min(1, (spd - reentryThresh) / 76) * atmoDensity
       : 0;
     this.reentryIntensity += (targetReentry - this.reentryIntensity) * Math.min(1, 10 * dt);
 
@@ -1713,72 +2015,58 @@ export class GameEngine {
       this.addPopup(l.x, l.y - 26, 'REFUELING...', '#ffca4f');
     }
 
-    // Mission Pickup / Delivery Resolution!
+    // Auto-detach attached cargo / relic crate when landing at its destination pad!
+    const att = this.attachedObj;
     const m = this.activeMission;
-    if (m && m.type === 'multi_pickup') {
-      m.collectedPadIds = Array.isArray(m.collectedPadIds) ? m.collectedPadIds : [];
-      if (m.sourcePadIds.includes(pad.id) && !m.collectedPadIds.includes(pad.id)) {
-        m.collectedPadIds.push(pad.id);
-        m.pickedUp = true;
-        if (m.collectedPadIds.length === 1) {
-          m.departedStartPad = false;
-          m.flightTime = 0;
-        }
-        this.resetCargoBody();
-        this.audio.playPickup();
-        const got = m.collectedPadIds.length;
-        const total = m.sourcePadIds.length;
-        this.addPopup(l.x, l.y - 18, `CARGO ${got}/${total} LOADED!`, '#6ef3ff');
-        if (got < total) {
-          const leftNames = m.sourcePadIds
-            .map((id, idx) => (m.collectedPadIds.includes(id) ? null : m.sourcePadNames[idx]))
-            .filter(Boolean)
-            .join(', ');
-          this.cb.onToast(`LOADED ${got}/${total}! NEXT PICKUP: ${leftNames}`, false);
-        } else {
-          this.cb.onToast(`ALL ${total} SHIPMENTS ABOARD! DELIVER TO ${m.toName}`, false);
-        }
-      } else if (m.collectedPadIds.length >= m.sourcePadIds.length && m.toPadId === pad.id) {
-        this.completeActiveMission(pad, impactSpeed);
+    if (att && !att.destroyed) {
+      if (att.kind === 'relic_crate' && pad.isBase) {
+        att.destroyed = true;
+        att.attached = false;
+        this.attachedObj = null;
+        this.cargoBody.active = false;
+        this.clearInputs();
+        this.audio.updateThruster(0);
+        this.audio.playDelivery();
+        this.mode = 'crate';
+        this.baseAutoOpenTimer = 0;
+        this.saveRunAutoSave();
+        this.cb.onOverlayChange('crate');
+        this.cb.onHudUpdate(this);
+        return;
       }
-    } else if (m && m.type !== 'invasion' && m.type !== 'tentacles' && !m.pickedUp && m.fromPadId === pad.id) {
-      m.pickedUp = true;
-      m.departedStartPad = false;
-      m.flightTime = 0;
-      if (m.type === 'thrill_seeker') {
-        m.flips = 0;
-        m.hangTime = 0;
-        m.stuntBonus = 0;
-        this.stuntTracker = { spinAcc: 0, hangAcc: 0 };
-      }
-      this.resetCargoBody();
-      this.audio.playPickup();
-      const label = m.type === 'thrill_seeker'
-        ? 'THRILL-SEEKER ABOARD!'
-        : m.type === 'colonist'
-          ? 'COLONIST ABOARD!'
-          : m.explosive
-            ? 'DYNAMITE LOADED!'
-            : 'CARGO LOADED!';
-      this.addPopup(l.x, l.y - 18, label, m.explosive ? '#ff59a3' : '#6ef3ff');
-      this.cb.onToast(`${label} FLY TO ${m.toName}`, false);
-    } else if (m && m.type !== 'invasion' && m.type !== 'tentacles' && m.pickedUp && m.toPadId === pad.id) {
-      this.completeActiveMission(pad, impactSpeed);
-    }
 
-    // Mystery Relic Crate delivered to Home Base -> ask player to Open (Random Monkey's-Paw Perk) or Sell (+50 ₵)!
-    if (pad.isBase && this.mysteryCrate && this.mysteryCrate.pickedUp && !this.mysteryCrate.delivered) {
-      this.mysteryCrate.delivered = true;
-      this.resetCargoBody();
-      this.clearInputs();
-      this.audio.updateThruster(0);
-      this.audio.playDelivery();
-      this.mode = 'crate';
-      this.baseAutoOpenTimer = 0;
-      this.saveRunAutoSave();
-      this.cb.onOverlayChange('crate');
-      this.cb.onHudUpdate(this);
-      return;
+      if (att.kind === 'mission_cargo' && m && att.missionId === m.id && pad.id === m.toPadId) {
+        const srcPadId = att.sourcePadId;
+        att.destroyed = true;
+        att.attached = false;
+        this.attachedObj = null;
+        this.cargoBody.active = false;
+
+        if (m.type === 'multi_pickup') {
+          m.deliveredPadIds = Array.isArray(m.deliveredPadIds) ? m.deliveredPadIds : [];
+          if (srcPadId && !m.deliveredPadIds.includes(srcPadId)) {
+            m.deliveredPadIds.push(srcPadId);
+          }
+          m.collectedPadIds = [...m.deliveredPadIds];
+          m.pickedUp = false;
+          const got = m.deliveredPadIds.length;
+          const total = (m.sourcePadIds || []).length || 3;
+          if (got >= total) {
+            this.completeActiveMission(pad, impactSpeed);
+          } else {
+            this.audio.playDelivery();
+            this.spawnSparkBurst(l.x, l.y - 4, '#00ffaa', 14);
+            this.addPopup(l.x, l.y - 18, `DELIVERED ${got}/${total}!`, '#00ffaa');
+            const leftNames = m.sourcePadIds
+              .map((id, idx) => (m.deliveredPadIds.includes(id) ? null : m.sourcePadNames[idx]))
+              .filter(Boolean)
+              .join(', ');
+            this.cb.onToast(`CRATE ${got}/${total} DELIVERED! NEXT PICKUP: ${leftNames}`, false);
+          }
+        } else {
+          this.completeActiveMission(pad, impactSpeed);
+        }
+      }
     }
 
     // If landed at Home Base with no active mission, open Command/Workshop shortly!
@@ -2042,7 +2330,8 @@ export class GameEngine {
     if (l.hurtTimer > 0) return;
 
     const raw = Math.max(8, (speed - 18) * 0.68 + extraDmg);
-    const dmg = Math.round(raw * this.runStats.damageMult);
+    const chDmg = this.runStats.chassis.stats.chassisDamageMult || 1.0;
+    const dmg = Math.round(raw * this.runStats.damageMult * chDmg);
     l.hull = Math.max(0, l.hull - dmg);
     l.hurtTimer = 0.55;
     l.healLock = Math.max(l.healLock || 0, 1.6);
@@ -2114,32 +2403,11 @@ export class GameEngine {
     }, 850);
   }
 
-  // Dynamic short-rope tethered cargo pendulum simulation (+ Heavy Mystery Crate proximity pickup)
+  // Dynamic short-rope tethered cargo pendulum simulation for the attached winch object
   updateCargoRope(dt) {
     const l = this.lander;
-    const mc = this.mysteryCrate;
-    // Land near a Mystery Relic Crate to latch it onto your winch!
-    if (mc && !mc.pickedUp && !mc.delivered && !l.crashed && (l.landedGround || l.landedPad)) {
-      if (Math.hypot(mc.x - l.x, mc.y - l.y) < 28) {
-        mc.pickedUp = true;
-        this.audio.playPickup();
-        this.spawnSparkBurst(mc.x, mc.y, '#ffcf54', 16);
-        this.spawnSparkBurst(mc.x, mc.y, '#ff2e97', 12);
-        this.addPopup(l.x, l.y - 20, 'HEAVY RELIC CRATE!', '#ffcf54');
-        this.cb.onToast('HEAVY RELIC CRATE ATTACHED! HAUL IT BACK TO BASE FOR A PERK OR 50 ₵!', false);
-        this.saveRunAutoSave();
-        this.cb.onHudUpdate(this);
-      }
-    }
-
-    const carryingMission = Boolean(
-      this.activeMission &&
-      this.activeMission.pickedUp &&
-      this.activeMission.type !== 'invasion' &&
-      this.activeMission.type !== 'tentacles'
-    );
-    const carryingCrate = Boolean(mc && mc.pickedUp && !mc.delivered);
-    const carrying = Boolean(!l.crashed && (carryingMission || carryingCrate));
+    const att = this.attachedObj;
+    const carrying = Boolean(!l.crashed && att && !att.destroyed);
     const cb = this.cargoBody;
     if (!carrying) {
       cb.active = false;
@@ -2161,7 +2429,7 @@ export class GameEngine {
       cb.angle = 0;
     }
 
-    // When docked on a pad or landed on ground, let the crate rest neatly right below the lander!
+    // When docked on a pad or landed on ground, let the object rest neatly right below the lander!
     if (l.landedPad || l.landedGround) {
       const restY = l.landedPad ? l.landedPad.y - 2.6 : l.y + 5.4;
       cb.x += (l.x - cb.x) * Math.min(1, 14 * dt);
@@ -2169,12 +2437,15 @@ export class GameEngine {
       cb.vx = 0;
       cb.vy = 0;
       cb.angle *= 0.8;
+      att.x = cb.x;
+      att.y = cb.y;
       return;
     }
 
-    // Lunar gravity + drag on the hanging package (heavier fluid drag when submerged in ocean or pond!)
+    // Lunar gravity (0 during Zero-G Gravity Storm!) + drag on the hanging object
     const cbInWater = Boolean(this.getWaterAt(cb.x, cb.y));
-    cb.vy += (cbInWater ? GRAVITY * 0.55 : GRAVITY) * dt;
+    const curG = this.isZeroGravity() ? 0 : GRAVITY;
+    cb.vy += (cbInWater ? curG * 0.55 : curG) * dt;
     cb.vx *= Math.pow(cbInWater ? 0.08 : 0.72, dt);
     cb.vy *= Math.pow(cbInWater ? 0.14 : 0.88, dt);
 
@@ -2194,49 +2465,319 @@ export class GameEngine {
       // Remove outward radial relative velocity along the taut rope
       const relVx = cb.vx - l.vx;
       const relVy = cb.vy - l.vy;
-      const relDot = relVx * nx + relVy * ny;
-      if (relDot > 0) {
-        cb.vx -= relDot * nx * 1.05;
-        cb.vy -= relDot * ny * 1.05;
-        // Subtle pendulum tug feedback onto the lander!
-        const massFeedback = Math.min(0.18, (this.activeMission.mass || 0.16) * 0.25);
-        l.vx += relDot * nx * massFeedback;
-        l.vy += relDot * ny * massFeedback;
+      const outVel = relVx * nx + relVy * ny;
+      if (outVel > 0) {
+        cb.vx -= nx * outVel;
+        cb.vy -= ny * outVel;
+      }
+      cb.angle = Math.atan2(nx, ny);
+    }
+    att.x = cb.x;
+    att.y = cb.y;
+  }
+
+  // Free-falling physics for detached mission cargo, relic crates, and boulders!
+  updateWorldObjects(dt) {
+    if (!this.world || !this.worldObjects.length) return;
+    const zeroG = this.isZeroGravity();
+
+    for (const obj of this.worldObjects) {
+      if (obj.destroyed || obj.attached || obj.resting) continue;
+
+      const waterHit = this.getWaterAt(obj.x, obj.y);
+      if (waterHit && !obj.inWater) {
+        // Splashed into ocean or pond: dampen velocity so it sinks gently without exploding!
+        obj.inWater = true;
+        obj.droppedInAir = false;
+        obj.vx *= 0.35;
+        obj.vy *= 0.35;
+        this.spawnSparkBurst(obj.x, waterHit.surfaceY, '#00f5ff', 10);
+        this.spawnSparkBurst(obj.x, waterHit.surfaceY, '#ffffff', 6);
+        this.audio.playLanding();
+      } else if (!waterHit && obj.inWater) {
+        obj.inWater = false;
+      }
+
+      const g = zeroG ? 0 : (obj.inWater ? GRAVITY * 0.3 : GRAVITY);
+      obj.vy += g * dt;
+      if (obj.inWater) {
+        obj.vx *= Math.pow(0.08, dt);
+        obj.vy *= Math.pow(0.16, dt);
+      } else {
+        obj.vx *= Math.pow(0.86, dt);
+        obj.vy *= Math.pow(0.98, dt);
+      }
+
+      obj.x += obj.vx * dt;
+      obj.y += obj.vy * dt;
+
+      // Falling Boulder crushes Alien Drop Pods & Pad Tentacles!
+      if (obj.kind === 'boulder' && !obj.resting) {
+        let crushedSomething = false;
+        for (const pod of this.alienPods) {
+          if (!pod.landed || pod.destroyed) continue;
+          if (Math.hypot(obj.x - pod.x, obj.y - (pod.y - 6)) < 18) {
+            this.destroyAlienPod(pod, 'CRUSHED BY BOULDER!');
+            crushedSomething = true;
+            break;
+          }
+        }
+        if (!crushedSomething && this.padTentacles.length > 0) {
+          const hitTent = this.padTentacles.find(
+            (t) => !t.destroyed && Math.hypot(obj.x - t.x, obj.y - (t.y - t.len * 0.45)) < 18
+          );
+          if (hitTent) {
+            for (const t of this.padTentacles) {
+              if (!t.destroyed && Math.hypot(obj.x - t.x, obj.y - (t.y - t.len * 0.45)) < 26) {
+                this.destroyPadTentacle(t);
+              }
+            }
+            this.addPopup(obj.x, obj.y - 16, 'CRUSHED BY BOULDER!', '#b3ff4d');
+            crushedSomething = true;
+          }
+        }
+        if (crushedSomething) {
+          obj.destroyed = true;
+          this.spawnSparkBurst(obj.x, obj.y, '#c7d5e2', 16);
+          this.spawnSparkBurst(obj.x, obj.y, '#ffcf54', 10);
+          continue;
+        }
+      }
+
+      // Check solid terrain / pad floor collision
+      const tx = Math.floor(obj.x / TILE_SIZE);
+      const ty = Math.floor((obj.y + obj.r) / TILE_SIZE);
+      if (tx >= 0 && tx < this.world.cols && ty >= 0 && ty < this.world.rows && this.world.getTile(tx, ty) !== TILE.AIR) {
+        const impactSpd = Math.hypot(obj.vx, obj.vy);
+        obj.y = ty * TILE_SIZE - obj.r;
+
+        if (obj.inWater) {
+          // Gently settles on the bottom of ocean/pond — never explodes!
+          obj.vx = 0;
+          obj.vy = 0;
+          obj.resting = true;
+          obj.droppedInAir = false;
+        } else if (obj.explosive && obj.droppedInAir) {
+          // Dynamite dropped from ANY height in air explodes!
+          obj.destroyed = true;
+          this.shake = Math.max(this.shake, 10);
+          this.spawnSparkBurst(obj.x, obj.y, '#fff799', 22);
+          this.spawnSparkBurst(obj.x, obj.y, '#ff9d3b', 24);
+          this.spawnSparkBurst(obj.x, obj.y, '#ff2e97', 18);
+          this.audio.playCrash();
+          this.addPopup(obj.x, obj.y - 16, 'BOOM! DYNAMITE DETONATED!', '#ff3864');
+          if (this.activeMission && obj.missionId === this.activeMission.id) {
+            this.abandonActiveMission('DYNAMITE DETONATED ON DROP — MISSION ABANDONED!');
+          }
+        } else if (obj.kind === 'mission_cargo' && impactSpd > 82) {
+          // Regular cargo dropped from too high shatters & abandons mission!
+          obj.destroyed = true;
+          this.shake = Math.max(this.shake, 6);
+          this.spawnSparkBurst(obj.x, obj.y, '#ffcf54', 18);
+          this.spawnSparkBurst(obj.x, obj.y, '#ff59a3', 14);
+          this.audio.playCrash();
+          this.addPopup(obj.x, obj.y - 16, 'CARGO SHATTERED!', '#ff3864');
+          if (this.activeMission && obj.missionId === this.activeMission.id) {
+            this.abandonActiveMission('CARGO DESTROYED ON DROP — MISSION ABANDONED!');
+          }
+        } else if (obj.kind === 'boulder' && impactSpd > 105) {
+          obj.destroyed = true;
+          this.shake = Math.max(this.shake, 4);
+          this.spawnSparkBurst(obj.x, obj.y, '#c7d5e2', 16);
+          this.audio.playMeteorImpact();
+          this.addPopup(obj.x, obj.y - 12, 'BOULDER SHATTERED', '#c7d5e2');
+        } else {
+          // Survived landing on dry ground -> emit dust poofs and rest!
+          if (impactSpd > 14) {
+            this.spawnLandingDust(obj.x, ty * TILE_SIZE);
+          }
+          obj.vx = 0;
+          obj.vy = 0;
+          obj.resting = true;
+          obj.droppedInAir = false;
+        }
       }
     }
+  }
 
-    // Prevent crate from clipping into ground tiles right below
-    const tx = Math.floor(cb.x / TILE_SIZE);
-    const ty = Math.floor((cb.y + 2.6) / TILE_SIZE);
-    if (this.world.getTile(tx, ty) !== TILE.AIR) {
-      cb.y = ty * TILE_SIZE - 2.6;
-      if (cb.vy > 0) cb.vy *= -0.25;
-      cb.vx *= 0.8;
+  // --- UNIFIED RANDOM EVENTS (Meteor Storm, Alien Pods, Pad Tentacles, Zero-G Gravity Storm) ---
+  // Strictly mutually exclusive: never 2 events at once or overlapping!
+  isZeroGravity() {
+    return Boolean(this.activeEvent && this.activeEvent.type === 'gravity_storm' && this.activeEvent.phase === 'active');
+  }
+
+  triggerRandomEvent(type = null, manual = false) {
+    if (!manual && (this.activeEvent || this.lander.landedPad?.isBase)) return false;
+    if (manual && this.activeEvent) {
+      this.clearActiveEvent(true);
     }
 
-    // Orient package smoothly with the rope swing angle (negative atan2 tilts top toward anchor)
-    const targetAng = Math.max(-0.85, Math.min(0.85, -Math.atan2(cb.x - ax, Math.max(2, cb.y - ay)) * 0.85));
-    cb.angle += (targetAng - cb.angle) * Math.min(1, 14 * dt);
+    const types = ['meteor_storm', 'alien_invasion', 'tentacle_infestation', 'gravity_storm'];
+    const chosen = type || types[Math.floor(Math.random() * types.length)];
+
+    if (chosen === 'meteor_storm') {
+      this.activeEvent = { type: 'meteor_storm', phase: 'warning', timer: 3.5 };
+      this.meteorStorm.phase = 'warning';
+      this.meteorStorm.timer = 3.5;
+      this.meteorStorm.dir = Math.random() < 0.5 ? -1 : 1;
+      this.audio.playWarning();
+      this.cb.onToast('⚠ METEOR STORM INBOUND! TAKE SHELTER IN CAVES OR AT BASE!', true);
+    } else if (chosen === 'alien_invasion') {
+      this.spawnAlienPods(3);
+      this.activeEvent = { type: 'alien_invasion', phase: 'active', timer: 90 };
+      this.audio.playWarning();
+      this.cb.onToast('⚠ ALIEN DROP PODS INBOUND! LASER OR DROP BOULDERS ON THEM FOR ◆!', true);
+    } else if (chosen === 'tentacle_infestation') {
+      const nonBase = this.world ? this.world.pads.filter((p) => !p.isBase) : [];
+      const pad = nonBase.length > 0 ? nonBase[Math.floor(Math.random() * nonBase.length)] : null;
+      if (!pad) return false;
+      this.spawnPadTentacles(pad, 5);
+      this.activeEvent = { type: 'tentacle_infestation', phase: 'active', padId: pad.id, padName: pad.name, timer: 95 };
+      this.audio.playWarning();
+      this.cb.onToast(`⚠ TENTACLES OVERRUNNING ${pad.name}! CLEAR WITH LASER OR BOULDERS!`, true);
+    } else if (chosen === 'gravity_storm') {
+      this.activeEvent = { type: 'gravity_storm', phase: 'warning', timer: 3.2 };
+      this.audio.playWarning();
+      this.cb.onToast('⚠ GRAVITY STORM INBOUND — ZERO-G IMMINENT!', true);
+    }
+
+    this.cb.onHudUpdate(this);
+    return true;
+  }
+
+  clearActiveEvent(silent = false) {
+    this.activeEvent = null;
+    this.meteorStorm.phase = 'idle';
+    this.meteorStorm.timer = 999;
+    this.meteors = [];
+    this.alienPods = [];
+    this.alienBolts = [];
+    this.padTentacles = [];
+    this.eventCooldown = 44 + Math.random() * 28;
+    if (!silent) {
+      this.cb.onToast('EVENT CLEARED — SKIES STABILIZED', false);
+    }
+    this.cb.onHudUpdate(this);
+  }
+
+  updateRandomEvents(dt) {
+    const l = this.lander;
+    if (!this.activeEvent) {
+      // Never start a random event while safely docked at Home Base!
+      if (!l.landedPad?.isBase) {
+        this.eventCooldown -= dt;
+        if (this.eventCooldown <= 0) {
+          this.triggerRandomEvent(null, false);
+        }
+      }
+      return;
+    }
+
+    const ev = this.activeEvent;
+    if (ev.type === 'gravity_storm') {
+      ev.timer -= dt;
+      if (ev.phase === 'warning' && ev.timer <= 0) {
+        ev.phase = 'active';
+        ev.timer = 19 + Math.random() * 6;
+        this.audio.playWarning();
+        this.cb.onToast('⚡ ZERO-G GRAVITY STORM ACTIVE!', true);
+        this.cb.onHudUpdate(this);
+      } else if (ev.phase === 'active') {
+        // Spawn shimmering zero-G antigravity motes around the viewport
+        if (Math.random() < 0.42 && this.particles.length < 180) {
+          this.particles.push({
+            x: this.camera.x + (Math.random() - 0.5) * 320,
+            y: this.camera.y + (Math.random() - 0.5) * 200,
+            vx: (Math.random() - 0.5) * 14,
+            vy: -(12 + Math.random() * 18),
+            life: 0.9 + Math.random() * 0.6,
+            maxLife: 1.5,
+            size: 1.3,
+            color: Math.random() < 0.5 ? '#c26bff' : '#00f5ff'
+          });
+        }
+        if (ev.timer <= 0) {
+          this.activeEvent = null;
+          this.eventCooldown = 46 + Math.random() * 28;
+          this.cb.onToast('GRAVITY STORM PASSED — GRAVITY RESTORED', false);
+          this.cb.onHudUpdate(this);
+        }
+      }
+    } else if (ev.type === 'alien_invasion') {
+      if (this.alienPods.length === 0 || this.alienPods.every((p) => p.destroyed)) {
+        this.activeEvent = null;
+        this.alienPods = [];
+        this.alienBolts = [];
+        this.eventCooldown = 48 + Math.random() * 28;
+        this.cb.onToast('ALIEN INVASION REPELLED!', false);
+        this.cb.onHudUpdate(this);
+      }
+    } else if (ev.type === 'tentacle_infestation') {
+      if (this.padTentacles.length === 0 || this.padTentacles.every((t) => t.destroyed)) {
+        const pname = ev.padName || 'PAD';
+        this.activeEvent = null;
+        this.padTentacles = [];
+        this.eventCooldown = 48 + Math.random() * 28;
+        this.cb.onToast(`${pname} CLEARED OF TENTACLES!`, false);
+        this.cb.onHudUpdate(this);
+      }
+    }
+  }
+
+  destroyAlienPod(pod, customPopup = null) {
+    if (!pod || pod.destroyed) return;
+    pod.destroyed = true;
+    this.harvestBeams = [];
+    this.runStats.crystals += 1;
+    this.runStats.crystalsCollected += 1;
+    this.shake = Math.max(this.shake, 6);
+    this.audio.playMeteorImpact();
+    this.audio.playCrystal();
+    this.spawnSparkBurst(pod.x, pod.y - 6, '#fff799', 22);
+    this.spawnSparkBurst(pod.x, pod.y - 6, '#ff2e97', 20);
+    this.spawnSparkBurst(pod.x, pod.y - 6, '#00ffaa', 16);
+    this.addPopup(pod.x, pod.y - 24, '+1 ◆', '#00f5ff');
+    const left = this.alienPods.filter((p) => !p.destroyed).length;
+    this.addPopup(pod.x, pod.y - 14, customPopup || (left > 0 ? `POD DESTROYED (${left} LEFT)` : 'ALL PODS DESTROYED!'), '#ffcf54');
+    this.saveRunAutoSave();
+    this.cb.onHudUpdate(this);
+  }
+
+  destroyPadTentacle(tent) {
+    if (!tent || tent.destroyed) return;
+    tent.destroyed = true;
+    this.harvestBeams = [];
+    this.shake = Math.max(this.shake, 4.2);
+    this.audio.playMeteorImpact();
+    this.spawnSparkBurst(tent.x, tent.y - 8, '#b3ff4d', 16);
+    this.spawnSparkBurst(tent.x, tent.y - 8, '#ff2e97', 16);
+    // 1 in 10 chance for a destroyed tentacle to drop +1 crystal!
+    if (Math.random() < 0.1) {
+      this.runStats.crystals += 1;
+      this.runStats.crystalsCollected += 1;
+      this.audio.playCrystal();
+      this.addPopup(tent.x, tent.y - 26, '+1 ◆', '#00f5ff');
+    }
+    const left = this.padTentacles.filter((t) => !t.destroyed).length;
+    this.addPopup(tent.x, tent.y - 16, left > 0 ? `TENTACLE CLEARED (${left} LEFT)` : 'PAD CLEARED!', '#b3ff4d');
+    this.saveRunAutoSave();
+    this.cb.onHudUpdate(this);
   }
 
   updateMeteorStorm(dt) {
     const st = this.meteorStorm;
     const l = this.lander;
 
-    if (st.phase === 'idle') {
-      // Never count down or spawn a meteor shower while safely docked at the Base pad!
-      if (!l.landedPad?.isBase) {
-        st.timer -= dt;
-        if (st.timer <= 0) {
-          this.triggerMeteorStorm(false);
-        }
-      }
-    } else if (st.phase === 'warning') {
+    if (st.phase === 'warning') {
       st.timer -= dt;
       if (st.timer <= 0) {
         st.phase = 'active';
         st.timer = 13 + Math.min(7, this.runStats.sector * 1.4);
         st.spawnAcc = 0;
+        if (this.activeEvent && this.activeEvent.type === 'meteor_storm') {
+          this.activeEvent.phase = 'active';
+        }
+        this.cb.onHudUpdate(this);
       }
     } else if (st.phase === 'active') {
       st.timer -= dt;
@@ -2254,29 +2795,31 @@ export class GameEngine {
           vx: st.dir * (56 + Math.random() * 34),
           vy: 108 + Math.random() * 48,
           r: 3.2 + Math.random() * 2.2,
+          hp: 1.95,
+          maxHp: 1.95,
           rot: Math.random() * Math.PI * 2,
           rotSpd: (Math.random() - 0.5) * 8
         });
       }
       if (st.timer <= 0) {
         st.phase = 'idle';
-        st.timer = Math.max(32, 62 - this.runStats.sector * 4) + Math.random() * 32;
+        st.timer = 999;
+        if (this.activeEvent && this.activeEvent.type === 'meteor_storm') {
+          this.activeEvent = null;
+          this.eventCooldown = 44 + Math.random() * 28;
+        }
         this.cb.onToast('METEOR STORM PASSED — SKIES CLEAR', false);
+        this.cb.onHudUpdate(this);
       }
     }
 
-    // Update Point-Defense Laser beams & auto-shoot nearby meteors if perk is active!
-    for (let i = this.defenseBeams.length - 1; i >= 0; i--) {
-      this.defenseBeams[i].t += dt;
-      if (this.defenseBeams[i].t >= this.defenseBeams[i].life) {
-        this.defenseBeams.splice(i, 1);
-      }
-    }
+    // Continuous Point-Defense Laser: burns nearby meteors over 3.0s base (scales faster with Laser Power upgrades!)
+    this.defenseBeams = [];
     if (this.pointDefenseCd > 0) {
       this.pointDefenseCd = Math.max(0, this.pointDefenseCd - dt);
     }
-    if (this.runStats.perks.pointDefense && !l.crashed && this.pointDefenseCd <= 0 && this.meteors.length > 0) {
-      const PD_RANGE = 135;
+    if (this.runStats.perks.pointDefense && !l.crashed && this.meteors.length > 0) {
+      const PD_RANGE = 195;
       let bestIdx = -1;
       let bestDist = PD_RANGE;
       for (let i = 0; i < this.meteors.length; i++) {
@@ -2289,21 +2832,45 @@ export class GameEngine {
       }
       if (bestIdx >= 0) {
         const m = this.meteors[bestIdx];
-        this.meteors.splice(bestIdx, 1);
+        const laserPower = (this.runStats.laserPowerMult ?? 1.0) * (this.runStats.chassis.stats.bonusLaserMult || 1.0);
+        if (m.hp === undefined) {
+          m.hp = 1.95;
+          m.maxHp = 1.95;
+        }
+        m.hp = Math.max(0, m.hp - laserPower * dt);
         this.defenseBeams.push({
           x0: l.x,
           y0: l.y - 4,
           x1: m.x,
           y1: m.y,
           t: 0,
-          life: 0.22,
+          life: 1,
           isDefense: true
         });
-        this.spawnSparkBurst(m.x, m.y, '#00f5ff', 14);
-        this.spawnSparkBurst(m.x, m.y, '#ffcf54', 10);
-        this.addPopup(m.x, m.y - 10, 'ZAP!', '#00f5ff');
-        this.audio.playLaser();
-        this.pointDefenseCd = 0.26;
+        if (Math.random() < 0.45) {
+          this.particles.push({
+            x: m.x + (Math.random() - 0.5) * 5,
+            y: m.y + (Math.random() - 0.5) * 5,
+            vx: (Math.random() - 0.5) * 48,
+            vy: (Math.random() - 0.5) * 48,
+            life: 0.18 + Math.random() * 0.18,
+            maxLife: 0.36,
+            size: 1.4,
+            color: Math.random() < 0.5 ? '#00f5ff' : '#ffcf54'
+          });
+        }
+        if (this.pointDefenseCd <= 0) {
+          this.pointDefenseCd = 0.48;
+          this.audio.playLaser();
+        }
+        if (m.hp <= 0) {
+          this.meteors.splice(bestIdx, 1);
+          this.defenseBeams = [];
+          this.spawnSparkBurst(m.x, m.y, '#00f5ff', 14);
+          this.spawnSparkBurst(m.x, m.y, '#ffcf54', 10);
+          this.addPopup(m.x, m.y - 10, 'ZAP!', '#00f5ff');
+          this.audio.playMeteorImpact();
+        }
       }
     }
 
@@ -2646,7 +3213,8 @@ export class GameEngine {
         }
         const armorLvl = this.runStats.upgrades.hull || 0;
         const armorMult = Math.max(0.28, 1 - armorLvl * 0.14);
-        const dmg = Math.max(2, Math.round(14 * armorMult * this.runStats.damageMult));
+        const chDmg = this.runStats.chassis.stats.chassisDamageMult || 1.0;
+        const dmg = Math.max(2, Math.round(14 * armorMult * this.runStats.damageMult * chDmg));
         l.hull = Math.max(0, l.hull - dmg);
         l.hurtTimer = 0.25;
         l.healLock = Math.max(l.healLock || 0, 1.2);
@@ -2684,7 +3252,8 @@ export class GameEngine {
             if (!this.debugInfiniteHealth) {
               const armorLvl = this.runStats.upgrades.hull || 0;
               const armorMult = Math.max(0.28, 1 - armorLvl * 0.14);
-              const dmg = Math.max(1, Math.round(9 * armorMult * this.runStats.damageMult));
+              const chDmg = this.runStats.chassis.stats.chassisDamageMult || 1.0;
+              const dmg = Math.max(1, Math.round(9 * armorMult * this.runStats.damageMult * chDmg));
               l.hull = Math.max(0, l.hull - dmg);
               l.hurtTimer = 0.22;
               l.healLock = Math.max(l.healLock || 0, 1.2);
@@ -2708,10 +3277,10 @@ export class GameEngine {
     if (!l.landedPad && !l.landedGround) return;
     if (Math.hypot(l.vx, l.vy) > 6) return;
 
-    const laserPower = this.runStats.laserPowerMult ?? 1.0;
+    const laserPower = (this.runStats.laserPowerMult ?? 1.0) * (this.runStats.chassis.stats.bonusLaserMult || 1.0);
 
-    // 1) If Pad Infestation mission is active, burn off squirming tentacles on the infested pad!
-    if (this.activeMission && this.activeMission.type === 'tentacles' && this.padTentacles.length > 0) {
+    // 1) If Pad Tentacles random event is active, burn off squirming tentacles on the infested pad!
+    if (this.padTentacles.length > 0) {
       const TENTACLE_RANGE = 64;
       let targetTent = null;
       let bestDist = TENTACLE_RANGE;
@@ -2759,30 +3328,14 @@ export class GameEngine {
         }
 
         if (targetTent.hp <= 0) {
-          targetTent.destroyed = true;
-          this.harvestBeams = [];
-          this.shake = Math.max(this.shake, 4.2);
-          this.audio.playMeteorImpact();
-          this.spawnSparkBurst(targetTent.x, targetTent.y - 8, '#b3ff4d', 16);
-          this.spawnSparkBurst(targetTent.x, targetTent.y - 8, '#ff2e97', 16);
-          const m = this.activeMission;
-          if (m && m.type === 'tentacles') {
-            m.tentaclesCleared = this.padTentacles.filter((t) => t.destroyed).length;
-            this.addPopup(targetTent.x, targetTent.y - 18, `TENTACLE CLEARED ${m.tentaclesCleared}/${m.tentacleCount}!`, '#b3ff4d');
-            if (m.tentaclesCleared >= m.tentacleCount) {
-              this.completeActiveMission(null, 0);
-            } else {
-              this.saveRunAutoSave();
-              this.cb.onHudUpdate(this);
-            }
-          }
+          this.destroyPadTentacle(targetTent);
         }
         return;
       }
     }
 
-    // 2) If Invading Forces mission is active, prioritize continuously lasering nearby Alien Drop Pods (8.0s base)!
-    if (this.activeMission && this.activeMission.type === 'invasion' && this.alienPods.length > 0) {
+    // 2) If Alien Drop Pods random event is active, continuously laser nearby pods (8.0s base)!
+    if (this.alienPods.length > 0) {
       const COMBAT_RANGE = 68;
       let targetPod = null;
       let bestPodDist = COMBAT_RANGE;
@@ -2830,27 +3383,7 @@ export class GameEngine {
         }
 
         if (targetPod.hp <= 0) {
-          targetPod.destroyed = true;
-          this.harvestBeams = [];
-          this.runStats.crystals += 1;
-          this.runStats.crystalsCollected += 1;
-          this.shake = Math.max(this.shake, 6);
-          this.audio.playMeteorImpact();
-          this.spawnSparkBurst(targetPod.x, targetPod.y - 6, '#fff799', 22);
-          this.spawnSparkBurst(targetPod.x, targetPod.y - 6, '#ff2e97', 20);
-          this.spawnSparkBurst(targetPod.x, targetPod.y - 6, '#00ffaa', 16);
-          this.addPopup(targetPod.x, targetPod.y - 26, '+1 ◆', '#00f5ff');
-          const m = this.activeMission;
-          if (m && m.type === 'invasion') {
-            m.podsDestroyed = this.alienPods.filter((p) => p.destroyed).length;
-            this.addPopup(targetPod.x, targetPod.y - 16, `POD DESTROYED ${m.podsDestroyed}/${m.podCount}!`, '#ffcf54');
-            if (m.podsDestroyed >= m.podCount) {
-              this.completeActiveMission(null, 0);
-            } else {
-              this.saveRunAutoSave();
-              this.cb.onHudUpdate(this);
-            }
-          }
+          this.destroyAlienPod(targetPod);
         }
         return;
       }

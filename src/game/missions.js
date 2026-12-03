@@ -171,67 +171,17 @@ export function generateSectorContracts(world, sectorNum) {
       sourcePadIds: sources.map((p) => p.id),
       sourcePadNames: sources.map((p) => p.name),
       collectedPadIds: [],
+      deliveredPadIds: [],
       toPadId: basePad.id,
       toName: basePad.name,
-      mass: 0.12,
+      mass: 0.22,
       fragile: false,
       explosive: false,
       integrity: 100,
       reward: payout(26, 34, 6),
       pickedUp: false,
       completed: false,
-      desc: `Collect cargo from 3 pads (${sourceNames}) and bring it all back to ${basePad.name}.`
-    });
-  }
-
-  // 7. Invading Forces — Alien Drop Pods (Temporarily equips combat laser; land near each pod to destroy it!)
-  contracts.push({
-    id: `c_${sectorNum}_${cid++}`,
-    title: 'INVADING FORCES',
-    type: 'invasion',
-    cargoStyle: null,
-    zoneTag: 'SURFACE',
-    riskTag: 'COMBAT',
-    fromPadId: basePad.id,
-    fromName: basePad.name,
-    toPadId: basePad.id,
-    toName: 'ALIEN PODS',
-    mass: 0,
-    fragile: false,
-    explosive: false,
-    integrity: 100,
-    podCount: 3,
-    podsDestroyed: 0,
-    reward: payout(22, 28, 7),
-    pickedUp: true,
-    completed: false,
-    desc: '3 alien drop pods have landed on the surface! Land near each pod so your proximity laser destroys it.'
-  });
-
-  // 8. Pad Infestation — Squirming Tentacles overrunning a landing pad!
-  if (nonBasePads.length > 0) {
-    const targetPad = pick(nonBasePads, sectorNum + 2);
-    contracts.push({
-      id: `c_${sectorNum}_${cid++}`,
-      title: 'PAD INFESTATION',
-      type: 'tentacles',
-      cargoStyle: null,
-      zoneTag: targetPad.isCave ? 'CAVE' : 'SURFACE',
-      riskTag: 'COMBAT',
-      fromPadId: targetPad.id,
-      fromName: targetPad.name,
-      toPadId: targetPad.id,
-      toName: targetPad.name,
-      mass: 0,
-      fragile: false,
-      explosive: false,
-      integrity: 100,
-      tentacleCount: 5,
-      tentaclesCleared: 0,
-      reward: payout(24, 30, 8),
-      pickedUp: true,
-      completed: false,
-      desc: `Squirming alien tentacles have overrun ${targetPad.name}! Land on or beside the pad to burn them off with your laser.`
+      desc: `Attach cargo at 3 pads (${sourceNames}) and bring each crate back to ${basePad.name}.`
     });
   }
 
