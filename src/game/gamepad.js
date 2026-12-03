@@ -5,6 +5,8 @@
 // - Menus: D-Pad 2D spatial navigation (+ Left/Right adjusts focused volume sliders),
 //   A = Confirm, B / Start = Back/Resume, LB / RB in Base = Switch Tabs
 
+import { DEFAULT_PAD_BINDS } from './upgrades.js';
+
 const STICK_DEADZONE = 0.16;
 const TRIGGER_DEADZONE = 0.08;
 const REPEAT_INITIAL = 0.34;
@@ -41,12 +43,14 @@ export class GamepadManager {
     window.addEventListener('gamepadconnected', (e) => {
       const name = e.gamepad?.id ? e.gamepad.id.split('(')[0].trim().slice(0, 28) : 'GAMEPAD';
       this.onToast?.(`CONTROLLER CONNECTED: ${name.toUpperCase()}`, false);
+      this.engine.cb?.onHudUpdate?.(this.engine);
     });
 
     window.addEventListener('gamepaddisconnected', () => {
       this.engine.setGamepadThrusters(false, false);
       this.prevButtons = [];
       this.onToast?.('CONTROLLER DISCONNECTED', true);
+      this.engine.cb?.onHudUpdate?.(this.engine);
     });
   }
 
@@ -121,7 +125,9 @@ export class GamepadManager {
     }
 
     const mode = this.engine.mode;
-    if (mode === 'playing') {
+    if (window.__vlCapturingControl) {
+      this.engine.setGamepadThrusters(false, false);
+    } else if (mode === 'playing') {
       this.clearFocusRing();
       this.handleFlight(gp, dt);
     } else {
@@ -140,10 +146,12 @@ export class GamepadManager {
 
   handleFlight(gp, dt) {
     const settings = this.meta.settings || {};
+    const binds = settings.padBinds || DEFAULT_PAD_BINDS;
+    const btnIdx = (key) => (typeof binds[key] === 'number' ? binds[key] : DEFAULT_PAD_BINDS[key]);
 
-    // 1. LB (4) & RB (5) = Left & Right Thrusters (with optional Invert Bumpers!)
-    const rawLeft = this.isPressed(gp, 4);
-    const rawRight = this.isPressed(gp, 5);
+    // 1. Left & Right Thrusters (default LB 4 / RB 5, with optional Invert Bumpers!)
+    const rawLeft = this.isPressed(gp, btnIdx('thrustLeft'));
+    const rawRight = this.isPressed(gp, btnIdx('thrustRight'));
     const thrustLeft = settings.invertBumpers ? rawRight : rawLeft;
     const thrustRight = settings.invertBumpers ? rawLeft : rawRight;
     this.engine.setGamepadThrusters(thrustLeft, thrustRight);
@@ -172,14 +180,14 @@ export class GamepadManager {
       this.engine.zoomCameraByFactor(zoomFactor, null, null);
     }
 
-    // 4. L3 (Press Left Thumbstick, btn 10) = Recenter Camera on Lander!
-    if (this.justPressed(gp, 10)) {
+    // 4. Recenter Camera on Lander (default L3 / 10)
+    if (this.justPressed(gp, btnIdx('recenter'))) {
       this.engine.audio.playClick();
       this.engine.refocusCamera();
     }
 
-    // 5. Start / Menu (btn 9) = Pause Game
-    if (this.justPressed(gp, 9)) {
+    // 5. Pause Game (default Start / 9)
+    if (this.justPressed(gp, btnIdx('pause'))) {
       this.engine.audio.playClick();
       this.navActive = true;
       this.lastFocusIndex = 0;
@@ -187,12 +195,30 @@ export class GamepadManager {
       return;
     }
 
-    // 6. X (2) or Y (3) while docked on Base pad = Open Base Menu
-    if ((this.justPressed(gp, 2) || this.justPressed(gp, 3)) && this.engine.lander.landedPad?.isBase) {
-      this.engine.audio.playClick();
-      this.navActive = true;
-      this.lastFocusIndex = 0;
-      this.engine.openBaseHangar();
+    // 6. Attach / Detach Winch (default X / 2) — or open Base Menu when docked at Base
+    if (this.justPressed(gp, btnIdx('winch'))) {
+      const ws = this.engine.getWinchState ? this.engine.getWinchState() : { mode: 'none' };
+      if (ws.mode !== 'none') {
+        this.engine.toggleWinch();
+      } else if (this.engine.lander.landedPad?.isBase) {
+        this.engine.audio.playClick();
+        this.navActive = true;
+        this.lastFocusIndex = 0;
+        this.engine.openBaseHangar();
+      }
+    }
+
+    // 7. Deploy / Repack Parachute when airborne (default Y / 3) — or open Base Menu when docked at Base
+    if (this.justPressed(gp, btnIdx('chute'))) {
+      const l = this.engine.lander;
+      if (this.engine.runStats.perks?.parachute && !l.landedPad && !l.landedGround) {
+        this.engine.toggleParachute();
+      } else if (l.landedPad?.isBase) {
+        this.engine.audio.playClick();
+        this.navActive = true;
+        this.lastFocusIndex = 0;
+        this.engine.openBaseHangar();
+      }
     }
   }
 

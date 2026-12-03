@@ -596,7 +596,7 @@ function drawValkyrieChassis(ctx, time) {
   ctx.fill();
 }
 
-function drawCargo(ctx, x, y, style) {
+function drawCargo(ctx, x, y, style, customCol = null, customHi = null) {
   ctx.save();
   ctx.translate(x, y);
   if (style === 'boulder') {
@@ -639,6 +639,7 @@ function drawCargo(ctx, x, y, style) {
     fragile: { body: '#00f2ad', dark: '#0b6e78', hi: '#c2ffef' },
     dynamite: { body: '#ff2b4a', dark: '#780b23', hi: '#ffe066' },
     relic: { body: '#ffcf54', dark: '#7d1561', hi: '#fff8cc' },
+    ore: { body: customCol || '#ff9d3b', dark: '#2d1647', hi: customHi || '#ffcf54' },
     heavy: { body: '#00e5ff', dark: '#6a1fd1', hi: '#e6ffff' },
     colonist: { body: '#ff3ba7', dark: '#7d1261', hi: '#ffc9ea' }
   };

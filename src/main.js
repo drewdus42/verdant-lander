@@ -46,10 +46,35 @@ function updateCameraButton(engine) {
   btnRefocus.classList.toggle('active', engine.isCameraOffset());
 }
 
+function isTouchDevice() {
+  return (
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0 ||
+    (window.matchMedia?.('(any-pointer: coarse)').matches ?? false)
+  );
+}
+
+function isGamepadConnected() {
+  if (!navigator.getGamepads) return false;
+  const pads = navigator.getGamepads();
+  if (!pads) return false;
+  for (let i = 0; i < pads.length; i++) {
+    if (pads[i] && pads[i].connected) return true;
+  }
+  return false;
+}
+
+function shouldShowTouchControls() {
+  const mode = meta.settings?.touchControlsOverride || 'auto';
+  if (mode === 'show') return true;
+  if (mode === 'hide') return false;
+  return isTouchDevice() && !isGamepadConnected();
+}
+
 function updateHud(engine) {
   const playing = engine.mode === 'playing';
   hudTop.classList.toggle('hidden', !playing);
-  touchControls.classList.toggle('hidden', !playing);
+  touchControls.classList.toggle('hidden', !playing || !shouldShowTouchControls());
 
   if (!playing) {
     hudBanner.classList.add('hidden');
@@ -128,7 +153,20 @@ function updateHud(engine) {
 
   if (m) {
     hudBanner.classList.remove('hidden');
-    if (m.type === 'multi_pickup') {
+    if (m.type === 'water_haul') {
+      if (!m.pickedUp) {
+        const pct = Math.round((m.waterProgress || 0) * 100);
+        hudBanner.textContent = `${evPrefix}WATER HAUL: LAND IN OCEAN OR POND TO SIPHON (${pct}%)${relicSuffix}`;
+      } else {
+        hudBanner.textContent = `${evPrefix}HEAVY WATER TANK FULL -> DELIVER TO ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} ₵)${relicSuffix}`;
+      }
+    } else if (m.type === 'ore_mine') {
+      if (att && att.missionId === m.id) {
+        hudBanner.textContent = `${evPrefix}${m.oreType || 'ORE'} CRATE ABOARD -> DELIVER TO ${m.toName} (+${Math.round(20 * rs.payoutMult)} ₵)${relicSuffix}`;
+      } else {
+        hudBanner.textContent = `${evPrefix}${m.oreType || 'ORE'} MINING: ${m.oresDelivered || 0}/${m.oreCount || 3} DELIVERED · LASER ORE & HAUL CRATES${relicSuffix}`;
+      }
+    } else if (m.type === 'multi_pickup') {
       const done = (m.deliveredPadIds || []).length;
       const total = (m.sourcePadIds || []).length || 3;
       if (!m.pickedUp) {
@@ -300,6 +338,7 @@ canvas.addEventListener('wheel', (e) => {
 
 // Keyboard Controls for desktop / foldable keyboards
 window.addEventListener('keydown', (e) => {
+  if (window.__vlCapturingControl) return;
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space'].includes(e.code)) {
     e.preventDefault();
   }

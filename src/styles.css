@@ -192,6 +192,26 @@ html, body {
   }
 }
 
+@media (min-width: 1400px) and (min-height: 850px) {
+  .hud-pill,
+  .px-btn-icon,
+  .px-btn-small,
+  .px-btn-refocus {
+    font-size: 15px;
+    padding: 8px 16px;
+  }
+  .mission-banner {
+    top: calc(96px + var(--safe-top));
+    font-size: 15px;
+    padding: 8px 20px;
+  }
+  .toast {
+    top: calc(144px + var(--safe-top));
+    font-size: 15px;
+    padding: 10px 20px;
+  }
+}
+
 @media (max-width: 460px) {
   .refocus-label {
     display: none;

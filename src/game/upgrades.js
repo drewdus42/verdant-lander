@@ -363,6 +363,44 @@ export const WORKSHOP_UPGRADES = [
   }
 ];
 
+export const DEFAULT_KEY_BINDS = {
+  steerLeft: ['ArrowLeft', 'KeyA'],
+  steerRight: ['ArrowRight', 'KeyD'],
+  thrustBoth: ['ArrowUp', 'KeyW'],
+  winch: ['Space'],
+  chute: ['ControlLeft', 'ControlRight'],
+  recenter: ['KeyC'],
+  base: ['KeyB'],
+  pause: ['Escape', 'KeyP']
+};
+
+export const DEFAULT_PAD_BINDS = {
+  thrustLeft: 4,
+  thrustRight: 5,
+  winch: 2,
+  chute: 3,
+  recenter: 10,
+  pause: 9
+};
+
+function mergeKeyBinds(saved) {
+  const out = {};
+  for (const [k, def] of Object.entries(DEFAULT_KEY_BINDS)) {
+    const val = saved?.[k];
+    out[k] = Array.isArray(val) && val.length > 0 ? [...val] : [...def];
+  }
+  return out;
+}
+
+function mergePadBinds(saved) {
+  const out = {};
+  for (const [k, def] of Object.entries(DEFAULT_PAD_BINDS)) {
+    const val = saved?.[k];
+    out[k] = typeof val === 'number' && Number.isInteger(val) && val >= 0 ? val : def;
+  }
+  return out;
+}
+
 export function loadMetaSave() {
   try {
     const raw = localStorage.getItem(META_KEY) || localStorage.getItem('verdant_lander_meta_v1');
@@ -381,7 +419,12 @@ export function loadMetaSave() {
             : (parsed.settings?.muted ? 0 : 0.8),
           invertBumpers: Boolean(parsed.settings?.invertBumpers),
           invertTriggers: Boolean(parsed.settings?.invertTriggers),
-          invertStickPan: Boolean(parsed.settings?.invertStickPan)
+          invertStickPan: Boolean(parsed.settings?.invertStickPan),
+          touchControlsOverride: ['auto', 'show', 'hide'].includes(parsed.settings?.touchControlsOverride)
+            ? parsed.settings.touchControlsOverride
+            : 'auto',
+          keyBinds: mergeKeyBinds(parsed.settings?.keyBinds),
+          padBinds: mergePadBinds(parsed.settings?.padBinds)
         }
       };
     }
@@ -397,7 +440,10 @@ export function loadMetaSave() {
       sfxVol: 0.8,
       invertBumpers: false,
       invertTriggers: false,
-      invertStickPan: false
+      invertStickPan: false,
+      touchControlsOverride: 'auto',
+      keyBinds: mergeKeyBinds(null),
+      padBinds: mergePadBinds(null)
     }
   };
 }

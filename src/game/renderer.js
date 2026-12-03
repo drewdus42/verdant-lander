@@ -566,6 +566,9 @@ export class PixelRenderer {
     this.drawWaterfalls(ctx, world, camX, camY, viewW, viewH, time);
 
     this.drawProps(ctx, world, camX, camY, viewW, viewH, time);
+    if (state.oreNodes && state.oreNodes.length > 0) {
+      this.drawOreNodes(ctx, state.oreNodes, time);
+    }
     if (state.alienPods && state.alienPods.length > 0) {
       this.drawAlienPods(ctx, state.alienPods, time);
     }
@@ -1447,7 +1450,7 @@ export class PixelRenderer {
       } else if (obj.isPassenger) {
         this.sprites.drawColonist(ctx, obj.x, obj.y + 4.2, time);
       } else {
-        this.sprites.drawCargo(ctx, obj.x, obj.y, obj.cargoStyle);
+        this.sprites.drawCargo(ctx, obj.x, obj.y, obj.cargoStyle, obj.oreColor, obj.oreHiColor);
       }
 
       // Highlight ring when lander is within winch attach range!
@@ -1507,7 +1510,7 @@ export class PixelRenderer {
     // Swinging delivery package suspended from the short rope!
     ctx.translate(cb.x, cb.y);
     ctx.rotate(cb.angle);
-    this.sprites.drawCargo(ctx, 0, 0, style);
+    this.sprites.drawCargo(ctx, 0, 0, style, att.oreColor, att.oreHiColor);
     ctx.restore();
   }
 
@@ -1899,6 +1902,71 @@ export class PixelRenderer {
     ctx.restore();
   }
 
+  // Faceted metallic ore rock formations colored to match the requested resource
+  drawOreNodes(ctx, nodes, time) {
+    for (const o of nodes) {
+      if (o.mined) continue;
+      const col = o.color || '#ff9d3b';
+      const hi = o.hiColor || '#ffcf54';
+      const pulse = 0.6 + Math.sin(time * 4 + o.x * 0.04) * 0.35;
+      ctx.save();
+      ctx.translate(o.x, o.y);
+
+      // Matching resource beacon glow
+      const glow = ctx.createRadialGradient(0, -5, 1, 0, -5, 15);
+      glow.addColorStop(0, col);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.globalAlpha = 0.34 * pulse;
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, -5, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // Craggy ore rock silhouette
+      ctx.fillStyle = '#3a223d';
+      ctx.strokeStyle = '#14082b';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-7.5, 0);
+      ctx.lineTo(-5.8, -7.2);
+      ctx.lineTo(-1.2, -10.5);
+      ctx.lineTo(4.2, -8.4);
+      ctx.lineTo(7.4, -2.5);
+      ctx.lineTo(6.8, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Resource-colored metallic ore veins
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(-3.2, -6.5);
+      ctx.lineTo(-0.8, -9.2);
+      ctx.lineTo(2.4, -7.0);
+      ctx.lineTo(-0.4, -4.2);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = hi;
+      ctx.beginPath();
+      ctx.arc(3.2, -4.5, 1.35, 0, Math.PI * 2);
+      ctx.arc(-2.4, -3.0, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (o.hp < o.maxHp) {
+        const bw = 13;
+        const bh = 2.2;
+        ctx.fillStyle = 'rgba(10, 4, 24, 0.85)';
+        ctx.fillRect(-bw * 0.5, -14.5, bw, bh);
+        ctx.fillStyle = col;
+        ctx.fillRect(-bw * 0.5, -14.5, bw * Math.max(0, o.hp / o.maxHp), bh);
+      }
+
+      ctx.restore();
+    }
+  }
+
   // Jagged electric-cyan/violet lightning bolts during Electrical Storms
   drawLightningBolts(ctx, bolts) {
     ctx.save();
@@ -2254,6 +2322,8 @@ export class PixelRenderer {
     const { lander, activeMission, world, time, runStats, camera, meteorStorm } = state;
     const zoom = camera.zoom || 1.0;
 
+    const hudScale = Math.max(1.0, Math.min(1.65, Math.min(w, h) / 680));
+
     // Dramatic pulsing atmospheric magenta-red rim alert during meteor storms!
     if (meteorStorm && (meteorStorm.phase === 'warning' || meteorStorm.phase === 'active')) {
       const pulse = 0.5 + 0.5 * Math.sin(time * (meteorStorm.phase === 'warning' ? 10 : 5));
@@ -2268,24 +2338,24 @@ export class PixelRenderer {
       const stormText = meteorStorm.phase === 'warning'
         ? `☄ METEOR STORM IN ${Math.ceil(meteorStorm.timer)}S`
         : `☄ METEOR STORM · ${Math.ceil(meteorStorm.timer)}S`;
-      this.drawHudText(ctx, stormText, w * 0.5, h - 84, pulse > 0.5 ? '#ffcf54' : '#ff3864', 'center', 12);
+      this.drawHudText(ctx, stormText, w * 0.5, h - Math.round(84 * hudScale), pulse > 0.5 ? '#ffcf54' : '#ff3864', 'center', Math.round(12 * hudScale));
     } else if (state.activeEvent && state.activeEvent.type === 'gravity_storm') {
       const ev = state.activeEvent;
       const pulse = 0.55 + Math.sin(time * 9) * 0.45;
       const gTxt = ev.phase === 'warning'
         ? `⚡ GRAVITY STORM INBOUND (${Math.ceil(ev.timer)}s) ⚡`
         : `⚡ ZERO-G GRAVITY STORM ACTIVE (${Math.ceil(ev.timer)}s) ⚡`;
-      this.drawHudText(ctx, gTxt, w * 0.5, h - 84, pulse > 0.5 ? '#c26bff' : '#00f5ff', 'center', 12);
+      this.drawHudText(ctx, gTxt, w * 0.5, h - Math.round(84 * hudScale), pulse > 0.5 ? '#c26bff' : '#00f5ff', 'center', Math.round(12 * hudScale));
     } else if (state.activeEvent && state.activeEvent.type === 'electrical_storm') {
       const ev = state.activeEvent;
       const pulse = 0.55 + Math.sin(time * 11) * 0.45;
       const eTxt = ev.phase === 'warning'
         ? `⚡ ELECTRICAL STORM INBOUND (${Math.ceil(ev.timer)}s) ⚡`
         : `⚡ ELECTRICAL STORM ACTIVE (${Math.ceil(ev.timer)}s) ⚡`;
-      this.drawHudText(ctx, eTxt, w * 0.5, h - 84, pulse > 0.5 ? '#00f5ff' : '#c26bff', 'center', 12);
+      this.drawHudText(ctx, eTxt, w * 0.5, h - Math.round(84 * hudScale), pulse > 0.5 ? '#00f5ff' : '#c26bff', 'center', Math.round(12 * hudScale));
     }
     if (lander.empTimer > 0) {
-      this.drawHudText(ctx, '⚡ EMP: SYSTEMS OFFLINE ⚡', w * 0.5, h - 104, '#ff3864', 'center', 12);
+      this.drawHudText(ctx, '⚡ EMP: SYSTEMS OFFLINE ⚡', w * 0.5, h - Math.round(104 * hudScale), '#ff3864', 'center', Math.round(12 * hudScale));
     }
 
     // 1. Sleek Top-Middle Telemetry Pod (Fuel, Hull, Touchdown Status)
@@ -2293,24 +2363,25 @@ export class PixelRenderer {
     // on narrow portrait phones, sits cleanly beneath the top pills so nothing overlaps!
     const isNarrow = w < 780;
     const cx = w * 0.5;
-    const barW = w < 620 ? Math.max(76, Math.min(116, w * 0.30)) : Math.max(82, Math.min(118, w * 0.15));
-    const gap = 14;
-    const barH = 9;
-    let podTop = 8;
+    const baseBarW = w < 620 ? Math.max(76, Math.min(116, w * 0.30)) : Math.max(82, Math.min(118, w * 0.15));
+    const barW = Math.round(baseBarW * hudScale);
+    const gap = Math.round(14 * hudScale);
+    const barH = Math.round(9 * hudScale);
+    let podTop = Math.round(8 * hudScale);
     if (isNarrow) {
       const hudEl = document.getElementById('hud-top');
       const hudBot = hudEl ? hudEl.getBoundingClientRect().bottom : 38;
       podTop = Math.max(42, Math.ceil(hudBot) + 6);
     }
-    const barY = podTop + 18;
+    const barY = podTop + Math.round(18 * hudScale);
 
-    const clusterW = barW * 2 + gap + 24;
+    const clusterW = barW * 2 + gap + Math.round(24 * hudScale);
     ctx.save();
     ctx.fillStyle = 'rgba(14, 5, 34, 0.76)';
     ctx.strokeStyle = 'rgba(255, 46, 151, 0.48)';
-    ctx.lineWidth = 1.35;
+    ctx.lineWidth = 1.35 * hudScale;
     ctx.beginPath();
-    ctx.roundRect(cx - clusterW * 0.5, podTop, clusterW, 44, 13);
+    ctx.roundRect(cx - clusterW * 0.5, podTop, clusterW, Math.round(44 * hudScale), Math.round(13 * hudScale));
     ctx.fill();
     ctx.stroke();
     ctx.restore();
@@ -2320,7 +2391,7 @@ export class PixelRenderer {
     const fuelPct = Math.max(0, Math.min(1, lander.fuel / lander.maxFuel));
     const lowFuel = fuelPct < 0.22 && Math.floor(time * 8) % 2 === 0;
     this.drawVectorBar(ctx, fuelX, barY, barW, barH, fuelPct, lowFuel ? '#ff3864' : '#ffdf6b', lowFuel ? '#990f34' : '#ff2e97');
-    this.drawHudText(ctx, 'FUEL', fuelX + 2, barY - 8, lowFuel ? '#ff3864' : '#ffcf54', 'left', 9.5);
+    this.drawHudText(ctx, 'FUEL', fuelX + 2, barY - Math.round(8 * hudScale), lowFuel ? '#ff3864' : '#ffcf54', 'left', Math.round(9.5 * hudScale));
 
     // Hull Bar (Laser Mint -> Electric Cyan!)
     const hullX = cx + gap * 0.5;
@@ -2328,7 +2399,7 @@ export class PixelRenderer {
     const hullHi = hullPct > 0.5 ? '#7dffdf' : hullPct > 0.25 ? '#ffcf54' : '#ff3864';
     const hullLo = hullPct > 0.5 ? '#00b89c' : hullPct > 0.25 ? '#e05020' : '#990f34';
     this.drawVectorBar(ctx, hullX, barY, barW, barH, hullPct, hullHi, hullLo);
-    this.drawHudText(ctx, 'HULL', hullX + barW - 2, barY - 8, hullHi, 'right', 9.5);
+    this.drawHudText(ctx, 'HULL', hullX + barW - 2, barY - Math.round(8 * hudScale), hullHi, 'right', Math.round(9.5 * hudScale));
 
     // Touchdown Status (inside bottom of top-middle pod)
     const speed = Math.hypot(lander.vx, lander.vy);
@@ -2337,25 +2408,31 @@ export class PixelRenderer {
     const spdCol = isSafe ? '#00ffaa' : speed <= lander.safeLandingSpeed * 1.45 ? '#ffcf54' : '#ff3864';
     const statusTxt = lander.landedPad ? 'DOCKED' : lander.landedGround ? 'LANDED' : isSafe ? 'LAND OK' : 'FAST!';
     const statusCol = lander.landedPad ? '#00f5ff' : lander.landedGround ? '#00ffaa' : spdCol;
-    this.drawHudText(ctx, statusTxt, cx, podTop + 36, statusCol, 'center', 10);
+    this.drawHudText(ctx, statusTxt, cx, podTop + Math.round(36 * hudScale), statusCol, 'center', Math.round(10 * hudScale));
 
     // Free-cam / Zoom readout pill (neatly at bottom-center when scouting or zoomed)
     if (camera.freeLook || Math.abs(zoom - 1.0) > 0.04) {
       const zTxt = `${camera.freeLook ? 'PAN · ' : ''}${zoom.toFixed(1)}×`;
-      this.drawHudText(ctx, zTxt, cx, h - 18, '#00f5ff', 'center', 11);
+      this.drawHudText(ctx, zTxt, cx, h - Math.round(18 * hudScale), '#00f5ff', 'center', Math.round(11 * hudScale));
     }
 
-    // Volatile Dynamite / Fragile Cargo Warning Bar at bottom-center
-    if (activeMission && activeMission.pickedUp && activeMission.explosive) {
-      const cyCargo = camera.freeLook || Math.abs(zoom - 1.0) > 0.04 ? h - 38 : h - 22;
+    // Volatile Dynamite / Fragile Cargo / Water Siphon Bar at bottom-center
+    if (activeMission && activeMission.type === 'water_haul' && !activeMission.pickedUp && (activeMission.waterProgress || 0) > 0) {
+      const wp = Math.max(0, Math.min(1, activeMission.waterProgress || 0));
+      const cw = Math.round(116 * hudScale);
+      const cyCargo = camera.freeLook || Math.abs(zoom - 1.0) > 0.04 ? h - Math.round(38 * hudScale) : h - Math.round(22 * hudScale);
+      this.drawVectorBar(ctx, cx - cw * 0.5, cyCargo, cw, Math.round(7 * hudScale), wp, '#00f5ff', '#007ea7');
+      this.drawHudText(ctx, 'SIPHONING WATER', cx, cyCargo - Math.round(8 * hudScale), '#8cf8ff', 'center', Math.round(9 * hudScale));
+    } else if (activeMission && activeMission.pickedUp && activeMission.explosive) {
+      const cyCargo = camera.freeLook || Math.abs(zoom - 1.0) > 0.04 ? h - Math.round(38 * hudScale) : h - Math.round(22 * hudScale);
       const pulseCol = Math.sin(time * 12) > 0 ? '#ff3864' : '#ffcf54';
-      this.drawHudText(ctx, '⚠ VOLATILE DYNAMITE · ZERO IMPACTS', cx, cyCargo - 4, pulseCol, 'center', 10);
+      this.drawHudText(ctx, '⚠ VOLATILE DYNAMITE · ZERO IMPACTS', cx, cyCargo - 4, pulseCol, 'center', Math.round(10 * hudScale));
     } else if (activeMission && activeMission.pickedUp && activeMission.fragile) {
       const integ = Math.max(0, Math.min(1, activeMission.integrity / 100));
-      const cw = 116;
-      const cyCargo = camera.freeLook || Math.abs(zoom - 1.0) > 0.04 ? h - 38 : h - 22;
-      this.drawVectorBar(ctx, cx - cw * 0.5, cyCargo, cw, 7, integ, integ > 0.5 ? '#00ffaa' : '#ff3864', integ > 0.5 ? '#008c7a' : '#990f34');
-      this.drawHudText(ctx, 'CARGO INTEGRITY', cx, cyCargo - 8, '#b5ffea', 'center', 9);
+      const cw = Math.round(116 * hudScale);
+      const cyCargo = camera.freeLook || Math.abs(zoom - 1.0) > 0.04 ? h - Math.round(38 * hudScale) : h - Math.round(22 * hudScale);
+      this.drawVectorBar(ctx, cx - cw * 0.5, cyCargo, cw, Math.round(7 * hudScale), integ, integ > 0.5 ? '#00ffaa' : '#ff3864', integ > 0.5 ? '#008c7a' : '#990f34');
+      this.drawHudText(ctx, 'CARGO INTEGRITY', cx, cyCargo - Math.round(8 * hudScale), '#b5ffea', 'center', Math.round(9 * hudScale));
     }
 
     // Glowing Floating Synthwave Waypoint Chevrons (Mission targets + Alien Pods / Tentacle Pads)
@@ -2370,9 +2447,9 @@ export class PixelRenderer {
       const dy = pt.y - camera.y;
       const dist = Math.round(Math.hypot(pt.x - lander.x, pt.y - lander.y) / 8);
       const ang = Math.atan2(dy, dx);
-      const marginX = 34;
-      const marginTop = 94;
-      const marginBot = 92;
+      const marginX = 34 * hudScale;
+      const marginTop = 94 * hudScale;
+      const marginBot = 92 * hudScale;
 
       const midX = w * 0.5;
       const midY = h * 0.5;
@@ -2388,13 +2465,14 @@ export class PixelRenderer {
       let iy = midY + sin * tMin;
 
       // Keep edge waypoint chevron clear of the raised L / R thruster & winch buttons!
-      if ((ix < 152 || ix > w - 152) && iy > h * 0.36 && iy < h * 0.82) {
+      if ((ix < 165 || ix > w - 165) && iy > h * 0.36 && iy < h * 0.82) {
         iy = h * 0.34;
       }
 
       ctx.save();
       ctx.translate(ix, iy);
       ctx.rotate(ang);
+      ctx.scale(hudScale, hudScale);
       ctx.fillStyle = col;
       ctx.strokeStyle = 'rgba(11, 4, 28, 0.92)';
       ctx.lineWidth = 2.2;
@@ -2409,12 +2487,39 @@ export class PixelRenderer {
       ctx.fill();
       ctx.restore();
 
-      this.drawHudText(ctx, `${label} ${dist}M`, ix, iy + (iy > h * 0.5 ? -19 : 20), col, 'center', 11);
+      const lblOffset = Math.round((iy > h * 0.5 ? -19 : 20) * hudScale);
+      this.drawHudText(ctx, `${label} ${dist}M`, ix, iy + lblOffset, col, 'center', Math.round(11 * hudScale));
     };
 
     const waypoints = [];
     if (activeMission) {
-      if (activeMission.type === 'multi_pickup') {
+      if (activeMission.type === 'water_haul') {
+        if (!activeMission.pickedUp) {
+          // Point toward nearest ocean shoreline or pond
+          const shorePx = (world.shorelineDist || 30) * TILE_SIZE;
+          const leftOcean = { x: shorePx - 40, y: world.seaLevelPx };
+          const rightOcean = { x: world.widthPx - shorePx + 40, y: world.seaLevelPx };
+          const pt = Math.hypot(leftOcean.x - lander.x, leftOcean.y - lander.y) < Math.hypot(rightOcean.x - lander.x, rightOcean.y - lander.y)
+            ? leftOcean
+            : rightOcean;
+          waypoints.push({ pt, label: 'WATER', col: '#00f5ff' });
+        } else {
+          waypoints.push({ pt: world.pads.find((p) => p.id === activeMission.toPadId) || world.pads[0], label: 'DROP', col: '#ffcf54' });
+        }
+      } else if (activeMission.type === 'ore_mine') {
+        if (state.attachedObj && state.attachedObj.missionId === activeMission.id) {
+          waypoints.push({ pt: world.pads.find((p) => p.id === activeMission.toPadId) || world.pads[0], label: 'DROP', col: '#ffcf54' });
+        } else {
+          const droppedCrates = (state.worldObjects || []).filter((o) => !o.destroyed && o.missionId === activeMission.id);
+          for (const c of droppedCrates) {
+            waypoints.push({ pt: c, label: 'PICK', col: activeMission.oreHiColor || '#00f5ff' });
+          }
+          const liveOre = (state.oreNodes || []).filter((o) => !o.mined);
+          for (const o of liveOre) {
+            waypoints.push({ pt: o, label: 'ORE', col: o.color || '#ff9d3b' });
+          }
+        }
+      } else if (activeMission.type === 'multi_pickup') {
         if (!activeMission.pickedUp) {
           const delivered = activeMission.deliveredPadIds || [];
           const remaining = (activeMission.sourcePadIds || [])

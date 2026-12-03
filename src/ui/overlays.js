@@ -1,6 +1,61 @@
 // Responsive Synthwave UI Overlays (Title, Base Command/Workshop/Hangar, Perk Draft, Pause, Debug, Game Over)
 
-import { CHASSIS_LIST, WORKSHOP_UPGRADES, PERK_POOL } from '../game/upgrades.js';
+import {
+  CHASSIS_LIST,
+  WORKSHOP_UPGRADES,
+  PERK_POOL,
+  DEFAULT_KEY_BINDS,
+  DEFAULT_PAD_BINDS
+} from '../game/upgrades.js';
+
+const KEY_LABELS = {
+  Space: 'SPACE',
+  ControlLeft: 'L-CTRL',
+  ControlRight: 'R-CTRL',
+  ShiftLeft: 'L-SHIFT',
+  ShiftRight: 'R-SHIFT',
+  AltLeft: 'L-ALT',
+  AltRight: 'R-ALT',
+  ArrowLeft: '←',
+  ArrowRight: '→',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+  Escape: 'ESC',
+  Backquote: '`',
+  Enter: 'ENTER'
+};
+
+function formatKeyCode(code) {
+  if (!code) return '—';
+  if (KEY_LABELS[code]) return KEY_LABELS[code];
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  return code.toUpperCase();
+}
+
+const PAD_BTN_LABELS = {
+  0: 'A',
+  1: 'B',
+  2: 'X',
+  3: 'Y',
+  4: 'LB',
+  5: 'RB',
+  6: 'LT',
+  7: 'RT',
+  8: 'BACK',
+  9: 'START',
+  10: 'L3',
+  11: 'R3',
+  12: 'D-UP',
+  13: 'D-DOWN',
+  14: 'D-LEFT',
+  15: 'D-RIGHT'
+};
+
+function formatPadButton(idx) {
+  if (typeof idx !== 'number') return '—';
+  return PAD_BTN_LABELS[idx] || `BTN ${idx}`;
+}
 
 function isFullscreenActive() {
   return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
@@ -228,8 +283,9 @@ function buildBasePanel(panel, engine, toastFn) {
 
   if (activeTab === 'missions') {
     body.innerHTML = `
-      <div class="stat-row">
+      <div class="stat-row" style="justify-content: space-between; align-items: center;">
         <div class="stat-chip">QUOTA: <strong>${rs.sectorDeliveries}/${rs.sectorQuota}</strong></div>
+        ${offeredContracts.length > 0 ? `<button class="px-btn px-btn-secondary" id="btn-reroll-missions" style="padding: 6px 12px; font-size: 11px;" ${rs.crystals < 1 ? 'disabled' : ''}>REGENERATE MISSIONS (1 ◆)</button>` : ''}
       </div>
 
       <div class="section-head">
@@ -239,6 +295,18 @@ function buildBasePanel(panel, engine, toastFn) {
       <div class="grid-cards" id="contracts-grid"></div>
     `;
 
+    const rerollBtn = body.querySelector('#btn-reroll-missions');
+    if (rerollBtn) {
+      rerollBtn.addEventListener('click', () => {
+        if (engine.refreshMissions(1)) {
+          toastFn?.('MISSIONS REGENERATED (-1 ◆)', false);
+          rerenderBase();
+        } else {
+          toastFn?.('NEED 1 ◆ CRYSTAL TO REGENERATE', true);
+        }
+      });
+    }
+
     const cGrid = body.querySelector('#contracts-grid');
     if (offeredContracts.length === 0) {
       cGrid.innerHTML = `<div class="card-desc">All contracts in Sector ${rs.sector} cleared! Ascend to Sector ${rs.sector + 1} for your free Roguelike Perk Draft.</div>`;
@@ -247,10 +315,10 @@ function buildBasePanel(panel, engine, toastFn) {
         const isActive = engine.activeMission && engine.activeMission.id === c.id;
         const zoneClass = c.zoneTag.includes('CAVE') || c.zoneTag.includes('INVASION') ? 'cave' : 'surface';
         const riskClass =
-          c.riskTag === 'HEAVY' || c.riskTag === '3 PICKUPS' ? 'heavy'
+          c.riskTag === 'HEAVY' || c.riskTag === '3 PICKUPS' || c.riskTag === 'MINING' ? 'heavy'
           : c.riskTag === 'EXPLOSIVE' || c.riskTag === 'COMBAT' || c.riskTag === 'FRAGILE' || c.riskTag === 'GENTLE' ? 'fragile'
           : c.riskTag === 'STUNTS' ? 'cave' : '';
-        const showDist = c.type !== 'invasion' && c.type !== 'multi_pickup';
+        const showDist = c.type !== 'invasion' && c.type !== 'multi_pickup' && c.type !== 'water_haul' && c.type !== 'ore_mine';
         const fromPad = showDist ? engine.world.pads.find((p) => p.id === c.fromPadId) : null;
         const toPad = showDist ? engine.world.pads.find((p) => p.id === c.toPadId) : null;
         const distM = fromPad && toPad ? Math.round(Math.hypot(toPad.x - fromPad.x, toPad.y - fromPad.y) / 8) : null;
@@ -266,7 +334,7 @@ function buildBasePanel(panel, engine, toastFn) {
           <div class="card-footer">
             <span class="card-tag ${riskClass}">${c.riskTag}</span>
             <span style="color: var(--accent-amber)">
-              +${Math.round(c.reward * rs.payoutMult)} ₵${c.type === 'thrill_seeker' ? '+' : ''}${c.crystalReward ? ` <span style="color: var(--accent-cyan)">+${c.crystalReward} ◆</span>` : ''} ${isActive ? '✓' : ''}
+              +${Math.round(c.reward * rs.payoutMult)} ₵${c.type === 'ore_mine' ? ' EA' : c.type === 'thrill_seeker' ? '+' : ''}${c.crystalReward ? ` <span style="color: var(--accent-cyan)">+${c.crystalReward} ◆</span>` : ''} ${isActive ? '✓' : ''}
             </span>
           </div>
         `;
@@ -568,7 +636,10 @@ function buildCratePanel(panel, engine) {
 }
 
 function buildPausePanel(panel, engine, meta, saveMetaFn) {
-  const activeTab = engine.pauseTab || 'audio';
+  if (typeof window.__vlCancelCapture === 'function') {
+    window.__vlCancelCapture();
+  }
+  const activeTab = engine.pauseTab === 'gamepad' ? 'controls' : (engine.pauseTab || 'audio');
   const musicPct = Math.round((meta.settings.musicVol ?? 0.75) * 100);
   const sfxPct = Math.round((meta.settings.sfxVol ?? 0.8) * 100);
   const invBumpers = Boolean(meta.settings.invertBumpers);
@@ -586,7 +657,7 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
 
     <div class="base-tabs" role="tablist">
       <button class="base-tab ${activeTab === 'audio' ? 'active' : ''}" data-tab="audio" role="tab">AUDIO</button>
-      <button class="base-tab ${activeTab === 'gamepad' ? 'active' : ''}" data-tab="gamepad" role="tab">GAMEPAD</button>
+      <button class="base-tab ${activeTab === 'controls' ? 'active' : ''}" data-tab="controls" role="tab">CONTROLS</button>
       <button class="base-tab ${activeTab === 'system' ? 'active' : ''}" data-tab="system" role="tab">SYSTEM</button>
     </div>
 
@@ -661,17 +732,88 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
         engine.audio.playClick();
       }
     });
-  } else if (activeTab === 'gamepad') {
+  } else if (activeTab === 'controls') {
+    const keyBinds = meta.settings.keyBinds || (meta.settings.keyBinds = {});
+    const padBinds = meta.settings.padBinds || (meta.settings.padBinds = {});
+    const keyRows = [
+      { action: 'steerLeft', label: 'STEER LEFT (RIGHT THRUSTER)' },
+      { action: 'steerRight', label: 'STEER RIGHT (LEFT THRUSTER)' },
+      { action: 'thrustBoth', label: 'BOTH THRUSTERS' },
+      { action: 'winch', label: 'ATTACH / DETACH CARGO' },
+      { action: 'chute', label: 'DEPLOY / REPACK CHUTE' },
+      { action: 'recenter', label: 'RECENTER CAMERA' },
+      { action: 'base', label: 'OPEN BASE HANGAR' },
+      { action: 'pause', label: 'PAUSE / RESUME' }
+    ];
+    const padRows = [
+      { action: 'thrustLeft', label: 'LEFT THRUSTER' },
+      { action: 'thrustRight', label: 'RIGHT THRUSTER' },
+      { action: 'winch', label: 'ATTACH / DETACH CARGO' },
+      { action: 'chute', label: 'DEPLOY / REPACK CHUTE' },
+      { action: 'recenter', label: 'RECENTER CAMERA' },
+      { action: 'pause', label: 'PAUSE GAME' }
+    ];
+
+    const keyLabelFor = (action) => {
+      const codes = keyBinds[action] || DEFAULT_KEY_BINDS[action] || [];
+      return codes.map(formatKeyCode).join(' / ');
+    };
+    const padLabelFor = (action) => {
+      const idx = typeof padBinds[action] === 'number' ? padBinds[action] : DEFAULT_PAD_BINDS[action];
+      return formatPadButton(idx);
+    };
+
+    const touchOverride = meta.settings.touchControlsOverride || 'auto';
+    const touchOverrideLabel =
+      touchOverride === 'show' ? 'ALWAYS SHOW'
+      : touchOverride === 'hide' ? 'ALWAYS HIDE'
+      : 'AUTO (TOUCH)';
+
     body.innerHTML = `
+      <div class="toggle-row" style="margin-bottom: 10px;">
+        <div>
+          <strong>ON-SCREEN TOUCH CONTROLS</strong>
+          <div class="card-desc">Auto-hides on devices without a touchscreen, or override manually.</div>
+        </div>
+        <button class="px-btn ${touchOverride === 'auto' ? 'px-btn-secondary' : ''}" id="btn-touch-override" style="min-width: 128px;">${touchOverrideLabel}</button>
+      </div>
+
       <div class="section-head">
-        <span>CONTROLLER MAPPING</span>
-        <span style="color: var(--accent-cyan)">LB/RB THRUST · L-STICK PAN · L3 CENTER · LT/RT ZOOM</span>
+        <span>KEYBOARD HOTKEYS</span>
+        <button class="px-btn px-btn-secondary" id="btn-reset-controls" style="padding: 4px 10px; font-size: 10px;">RESET DEFAULTS</button>
+      </div>
+
+      ${keyRows.map((r) => `
+        <div class="toggle-row" style="padding: 8px 12px;">
+          <div>
+            <strong>${r.label}</strong>
+          </div>
+          <button class="px-btn px-btn-secondary btn-rebind-key" data-action="${r.action}" style="min-width: 118px; padding: 6px 10px;">${keyLabelFor(r.action)}</button>
+        </div>
+      `).join('')}
+
+      <div class="section-head" style="margin-top: 10px;">
+        <span>GAMEPAD BUTTONS</span>
+        <span style="color: var(--accent-cyan)">L-STICK PAN · LT/RT ZOOM</span>
+      </div>
+
+      ${padRows.map((r) => `
+        <div class="toggle-row" style="padding: 8px 12px;">
+          <div>
+            <strong>${r.label}</strong>
+          </div>
+          <button class="px-btn px-btn-secondary btn-rebind-pad" data-action="${r.action}" style="min-width: 118px; padding: 6px 10px;">${padLabelFor(r.action)}</button>
+        </div>
+      `).join('')}
+
+      <div class="section-head" style="margin-top: 10px;">
+        <span>GAMEPAD AXES &amp; SWAP</span>
       </div>
 
       <div class="toggle-row">
         <div>
-          <strong>INVERT BUMPERS (LB / RB THRUST)</strong>
-          <div class="card-desc">Swaps Left &amp; Right bumper thrusters (normal: LB = Left, RB = Right).</div>
+          <strong>INVERT BUMPERS (LEFT / RIGHT THRUST)</strong>
+          <div class="card-desc">Swaps Left &amp; Right thruster buttons.</div>
         </div>
         <button class="px-btn ${invBumpers ? '' : 'px-btn-secondary'}" id="btn-inv-bumpers">${invBumpers ? 'INVERTED' : 'NORMAL'}</button>
       </div>
@@ -692,6 +834,147 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
         <button class="px-btn ${invPan ? '' : 'px-btn-secondary'}" id="btn-inv-pan">${invPan ? 'INVERTED' : 'NORMAL'}</button>
       </div>
     `;
+
+    let cleanupCapture = null;
+    const cancelActiveCapture = () => {
+      if (cleanupCapture) {
+        cleanupCapture();
+        cleanupCapture = null;
+      }
+      window.__vlCapturingControl = false;
+      window.__vlCancelCapture = null;
+    };
+
+    body.querySelectorAll('.btn-rebind-key').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.action;
+        const wasSame = btn.dataset.capturing === '1';
+        cancelActiveCapture();
+        if (wasSame) {
+          rerenderPause();
+          return;
+        }
+        engine.audio.playClick();
+        btn.dataset.capturing = '1';
+        btn.textContent = 'PRESS KEY...';
+        btn.className = 'px-btn btn-rebind-key';
+        window.__vlCapturingControl = true;
+
+        const onKey = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.code === 'Escape' && action !== 'pause') {
+            cancelActiveCapture();
+            rerenderPause();
+            return;
+          }
+          meta.settings.keyBinds[action] = [e.code];
+          saveMetaFn();
+          engine.audio.playClick();
+          cancelActiveCapture();
+          rerenderPause();
+        };
+        window.addEventListener('keydown', onKey, true);
+        cleanupCapture = () => {
+          window.removeEventListener('keydown', onKey, true);
+        };
+        window.__vlCancelCapture = cancelActiveCapture;
+      });
+    });
+
+    body.querySelectorAll('.btn-rebind-pad').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.action;
+        const wasSame = btn.dataset.capturing === '1';
+        cancelActiveCapture();
+        if (wasSame) {
+          rerenderPause();
+          return;
+        }
+        engine.audio.playClick();
+        btn.dataset.capturing = '1';
+        btn.textContent = 'PRESS BTN...';
+        btn.className = 'px-btn btn-rebind-pad';
+        window.__vlCapturingControl = true;
+
+        // Snapshot already-held buttons so we wait for a fresh press
+        const snapshot = new Set();
+        const padsInit = navigator.getGamepads ? navigator.getGamepads() : [];
+        for (const gp of padsInit) {
+          if (gp && gp.connected) {
+            gp.buttons.forEach((b, i) => {
+              if (b && (b.pressed || b.value >= 0.5)) snapshot.add(i);
+            });
+          }
+        }
+
+        let rafId = null;
+        const onCancelKey = (e) => {
+          if (e.code === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelActiveCapture();
+            rerenderPause();
+          }
+        };
+        window.addEventListener('keydown', onCancelKey, true);
+
+        const pollPad = () => {
+          const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+          for (const gp of pads) {
+            if (!gp || !gp.connected) continue;
+            for (let i = 0; i < gp.buttons.length; i++) {
+              const b = gp.buttons[i];
+              const down = Boolean(b && (b.pressed || b.value >= 0.5));
+              if (down && !snapshot.has(i)) {
+                meta.settings.padBinds[action] = i;
+                saveMetaFn();
+                engine.audio.playClick();
+                cancelActiveCapture();
+                rerenderPause();
+                return;
+              }
+              if (!down) snapshot.delete(i);
+            }
+          }
+          rafId = requestAnimationFrame(pollPad);
+        };
+        rafId = requestAnimationFrame(pollPad);
+
+        cleanupCapture = () => {
+          if (rafId !== null) cancelAnimationFrame(rafId);
+          window.removeEventListener('keydown', onCancelKey, true);
+        };
+        window.__vlCancelCapture = cancelActiveCapture;
+      });
+    });
+
+    body.querySelector('#btn-touch-override')?.addEventListener('click', () => {
+      cancelActiveCapture();
+      engine.audio.playClick();
+      const order = ['auto', 'show', 'hide'];
+      const cur = meta.settings.touchControlsOverride || 'auto';
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      meta.settings.touchControlsOverride = next;
+      saveMetaFn();
+      engine.cb?.onHudUpdate?.(engine);
+      rerenderPause();
+    });
+
+    body.querySelector('#btn-reset-controls')?.addEventListener('click', () => {
+      cancelActiveCapture();
+      engine.audio.playClick();
+      meta.settings.touchControlsOverride = 'auto';
+      meta.settings.keyBinds = Object.fromEntries(
+        Object.entries(DEFAULT_KEY_BINDS).map(([k, v]) => [k, [...v]])
+      );
+      meta.settings.padBinds = { ...DEFAULT_PAD_BINDS };
+      meta.settings.invertBumpers = false;
+      meta.settings.invertTriggers = false;
+      meta.settings.invertStickPan = false;
+      saveMetaFn();
+      rerenderPause();
+    });
 
     const wireInvertToggle = (id, key) => {
       const btn = body.querySelector(id);

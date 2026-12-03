@@ -60,6 +60,38 @@ export function generateSectorContracts(world, sectorNum) {
     };
   };
 
+  const composeWaterCopy = (toName) => {
+    const adj = pickRand(['AQUIFER', 'HYDRO', 'OCEANIC', 'RESERVOIR', 'GLACIAL']);
+    const noun = pickRand(['WATER', 'COOLANT', 'BALLAST', 'AQUA']);
+    const op = pickRand(['HAUL', 'SIPHON', 'TANKER RUN', 'TRANSFER']);
+    const verb = pickRand(['Submerge in', 'Land in', 'Dip into']);
+    return {
+      title: `${adj} ${noun} ${op}`,
+      desc: `${verb} an ocean or pond to siphon heavy water, then deliver it to ${toName}.`
+    };
+  };
+
+  const composeOreCopy = (toName) => {
+    const res = pickRand([
+      { name: 'TITANIUM', adj: 'titanium', color: '#7df9ff', hi: '#e6ffff' },
+      { name: 'COBALT', adj: 'cobalt', color: '#4d94ff', hi: '#cfe2ff' },
+      { name: 'COPPER', adj: 'copper', color: '#ff9d3b', hi: '#ffcf54' },
+      { name: 'RUBY', adj: 'ruby', color: '#ff3864', hi: '#ffb8ca' },
+      { name: 'IRIDIUM', adj: 'iridium', color: '#c26bff', hi: '#f2dcff' },
+      { name: 'EMERALD', adj: 'emerald', color: '#00ffaa', hi: '#ccffef' }
+    ]);
+    const noun = pickRand(['ORE', 'VEIN', 'ROCK', 'MINERAL']);
+    const op = pickRand(['EXTRACTION', 'HARVEST', 'MINING RUN', 'REFINERY HAUL']);
+    const verb = pickRand(['Mine', 'Excavate', 'Laser-cut']);
+    return {
+      oreType: res.name,
+      oreColor: res.color,
+      oreHiColor: res.hi,
+      title: `${res.name} ${noun} ${op}`,
+      desc: `${verb} 3 ${res.adj} ore nodes & haul each dropped crate to ${toName} (+20 ₵ each).`
+    };
+  };
+
   // Hashed payout wobble so reloads never reroll contract payouts
   const payout = (lo, hi, salt) => {
     const h = Math.abs(Math.sin(sectorNum * 12.9898 + salt * 78.233 + world.cols * 0.37));
@@ -230,6 +262,64 @@ export function generateSectorContracts(world, sectorNum) {
       explosive: false,
       integrity: 100,
       reward: payout(42, 54, 6),
+      pickedUp: false,
+      completed: false,
+      desc: copy.desc
+    });
+  }
+
+  // 7. Heavy Water Hauling (Land in Ocean or Pond to siphon water -> Deliver to Pad!)
+  {
+    const dest = nonBasePads.length > 0 ? pick(nonBasePads, sectorNum + 1) : basePad;
+    const copy = composeWaterCopy(dest.name);
+    contracts.push({
+      id: `c_${sectorNum}_${cid++}`,
+      title: copy.title,
+      type: 'water_haul',
+      cargoStyle: null,
+      zoneTag: dest.isCave ? 'WATER->CAVE' : 'WATER->PAD',
+      riskTag: 'HEAVY',
+      fromPadId: basePad.id,
+      fromName: 'OCEAN / POND',
+      toPadId: dest.id,
+      toName: dest.name,
+      mass: 0.45,
+      fragile: false,
+      explosive: false,
+      integrity: 100,
+      waterProgress: 0,
+      reward: payout(16, 22, 7),
+      pickedUp: false,
+      completed: false,
+      desc: copy.desc
+    });
+  }
+
+  // 8. Ore Rock Mining & Delivery (Mine 3 spawned ore formations -> each drops a crate worth 20 ₵ at Base!)
+  {
+    const copy = composeOreCopy(basePad.name);
+    contracts.push({
+      id: `c_${sectorNum}_${cid++}`,
+      title: copy.title,
+      type: 'ore_mine',
+      cargoStyle: 'ore',
+      oreType: copy.oreType,
+      oreColor: copy.oreColor,
+      oreHiColor: copy.oreHiColor,
+      zoneTag: 'OUTCROPS',
+      riskTag: 'MINING',
+      fromPadId: basePad.id,
+      fromName: 'ORE VEINS',
+      toPadId: basePad.id,
+      toName: basePad.name,
+      mass: 0.34,
+      fragile: false,
+      explosive: false,
+      integrity: 100,
+      oreCount: 3,
+      oresMined: 0,
+      oresDelivered: 0,
+      reward: 20,
       pickedUp: false,
       completed: false,
       desc: copy.desc
