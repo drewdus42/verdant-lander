@@ -500,10 +500,13 @@ export function generateSector(sectorNum, seedInput) {
   const inlandHi = cols - 1 - inlandMin;
   const clampPadX = (x) => Math.max(inlandLo, Math.min(inlandHi, Math.round(x)));
   // Hard floor on pad-to-pad spacing (any pad pair, surface or cave) so pads never crowd each other
-  const minPadGap = Math.max(22, Math.round(padSpanTiles * 0.45));
-  const minPadGapRelaxed = Math.round(minPadGap * 0.82);
+  const minPadGap = Math.max(36, Math.round(padSpanTiles * 0.62));
+  const minPadGapRelaxed = Math.max(30, Math.round(minPadGap * 0.84));
   const padGapOkAt = (cx, cy, gap) =>
     pads.every((p) => Math.hypot(cx - p.x / TILE_SIZE, cy - p.tileY) >= gap);
+  const surfaceGapOk = (cx, cy) =>
+    padGapOkAt(cx, cy, minPadGap) &&
+    pads.filter((p) => !p.isCave).every((p) => Math.abs(cx - p.x / TILE_SIZE) >= minPadGap);
   const padGapOk = (cx, cy) => padGapOkAt(cx, cy, minPadGap);
   const nearSinkhole = (candX) => sinkholeXs.some((sx) => Math.abs(candX - sx) < 8);
   const surfaceYFor = (px) => {
@@ -519,15 +522,15 @@ export function generateSector(sectorNum, seedInput) {
   for (const off of surfaceOffsets) {
     if (surfCount >= 3) break;
     const target = clampPadX(baseX + off * padSpanTiles);
-    // Slide outward from the ideal spot until we find clear ground away from pads and sinkholes
-    for (let step = 0; step <= 12; step++) {
+    // Slide outward from the ideal spot until we find clear ground well away from pads and sinkholes
+    for (let step = 0; step <= 20; step++) {
       const dirs = step === 0 ? [0] : [-1, 1];
       let placed = false;
       for (const dir of dirs) {
         const cand = clampPadX(target + dir * step * 4);
         if (nearSinkhole(cand)) continue;
         const candY = surfaceYFor(cand);
-        if (!padGapOk(cand, candY)) continue;
+        if (!surfaceGapOk(cand, candY)) continue;
         flattenAndPlacePad(cand, candY, 7, false, false, shuffledSurfaceNames[surfCount]);
         surfCount++;
         placed = true;

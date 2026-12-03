@@ -122,78 +122,108 @@ export const PERK_POOL = [
     id: 'overclock',
     name: 'OVERCLOCK NOZZLES',
     tag: 'THRUST',
-    desc: '+22% thruster power for effortless heavy-cargo climbs.',
-    apply: (run) => { run.thrustMult *= 1.22; }
+    boon: '+38% thruster power for effortless climbs',
+    curse: '+22% fuel burn rate',
+    desc: '+38% thruster power, but +22% fuel burn rate.',
+    apply: (run) => { run.thrustMult *= 1.38; run.burnMult *= 1.22; }
   },
   {
     id: 'cryo_fuel',
     name: 'CRYO FUEL CELLS',
     tag: 'FUEL',
-    desc: '+35 max fuel and -16% fuel consumption.',
-    apply: (run) => { run.bonusFuel += 35; run.burnMult *= 0.84; }
+    boon: '+55 max fuel & -22% fuel burn',
+    curse: '-16% thruster power',
+    desc: '+55 max fuel & -22% fuel burn, but -16% thrust.',
+    apply: (run) => { run.bonusFuel += 55; run.burnMult *= 0.78; run.thrustMult *= 0.84; }
   },
   {
     id: 'titanium_legs',
     name: 'TITANIUM STRUTS',
     tag: 'LANDING',
-    desc: '+35% safe touchdown speed tolerance and -30% impact damage.',
-    apply: (run) => { run.safeSpeedBonus += 18; run.damageMult *= 0.7; }
+    boon: '+28 safe landing speed & -35% impact damage',
+    curse: '-22% turn rate',
+    desc: '+28 safe landing speed & -35% impact damage, but -22% turn rate.',
+    apply: (run) => { run.safeSpeedBonus += 28; run.damageMult *= 0.65; run.gyroBonus -= 0.22; }
   },
   {
     id: 'gyro_core',
-    name: 'GYRO STABILIZER',
+    name: 'HYPER GYROS',
     tag: 'CONTROL',
-    desc: 'Crisper rotation control in narrow caves.',
-    apply: (run) => { run.gyroBonus += 0.45; }
+    boon: '+65% turn rate & razor-sharp rotation',
+    curse: '-25 max hull integrity',
+    desc: '+65% turn rate & snap, but -25 max hull.',
+    apply: (run) => { run.gyroBonus += 0.65; run.bonusHull -= 25; }
   },
   {
     id: 'floodlight',
     name: 'PRISM FLOODLIGHT',
     tag: 'CAVES',
-    desc: 'Wide cave spotlight beam plus crystal proximity radar pips.',
-    apply: (run) => { run.perks.floodlight = true; run.perks.radar = true; }
+    boon: 'Wide cave spotlight beam + crystal radar pips',
+    curse: '+16% fuel burn rate',
+    desc: 'Wide cave spotlight & crystal radar, but +16% fuel burn.',
+    apply: (run) => { run.perks.floodlight = true; run.perks.radar = true; run.burnMult *= 1.16; }
   },
   {
     id: 'mag_scoop',
     name: 'MAGNETIC SCOOP',
     tag: 'CRYSTALS',
-    desc: 'Pulls crystals from 2.5x further away and +50% chance for bonus +1◆ crystal.',
-    apply: (run) => { run.scoopRadius += 30; run.bonusCrystalChance += 0.5; }
+    boon: '3× crystal pull radius & +65% bonus +1◆ chance',
+    curse: '+35% carried cargo weight',
+    desc: '3× crystal scoop & +65% bonus crystal chance, but +35% cargo weight.',
+    apply: (run) => { run.scoopRadius += 38; run.bonusCrystalChance += 0.65; run.cargoMassMult *= 1.35; }
   },
   {
     id: 'shock_bay',
     name: 'GEL CARGO BAY',
     tag: 'CARGO',
-    desc: 'Fragile cargo resists bumps and heavy cargo weighs 45% less.',
-    apply: (run) => { run.perks.shockBay = true; run.cargoMassMult *= 0.55; }
+    boon: '-55% cargo weight & fragile bump protection',
+    curse: '-12 safe landing speed',
+    desc: '-55% cargo weight & shock protection, but -12 safe landing speed.',
+    apply: (run) => { run.perks.shockBay = true; run.cargoMassMult *= 0.45; run.safeSpeedBonus -= 12; }
   },
   {
-    id: 'nano_patch',
-    name: 'IMPACT DEFLECTOR',
-    tag: 'SURVIVE',
-    desc: '-25% hull collision damage and +20 max Hull.',
-    apply: (run) => { run.damageMult *= 0.75; run.bonusHull += 20; }
+    id: 'ablative_plating',
+    name: 'ABLATIVE PLATING',
+    tag: 'SHIELD',
+    boon: '+65 max hull & -40% reentry heat damage',
+    curse: '-12% thruster power',
+    desc: '+65 max hull & -40% reentry heat, but -12% thrust.',
+    apply: (run) => {
+      run.bonusHull += 65;
+      run.healNow = (run.healNow || 0) + 65;
+      run.heatShieldMult = (run.heatShieldMult ?? 1.0) * 0.6;
+      run.thrustMult *= 0.88;
+    }
   },
   {
-    id: 'contract_broker',
-    name: 'GUILD LICENSE',
+    id: 'blood_contract',
+    name: 'BLOOD CONTRACT',
     tag: 'CREDITS',
-    desc: '+30% credit payout on every completed delivery & transport contract.',
-    apply: (run) => { run.payoutMult *= 1.3; }
+    boon: '+55% CR payout on every completed mission',
+    curse: '+30% hull collision damage',
+    desc: '+55% CR payout on all missions, but +30% hull damage.',
+    apply: (run) => { run.payoutMult *= 1.55; run.damageMult *= 1.3; }
   },
   {
-    id: 'reinforced_hull',
-    name: 'COMPOSITE PLATING',
-    tag: 'HULL',
-    desc: '+45 max Hull and instant +45 Hull repair.',
-    apply: (run) => { run.bonusHull += 45; run.healNow = (run.healNow || 0) + 45; }
+    id: 'overcharged_laser',
+    name: 'OVERCHARGED LASER',
+    tag: 'LASER',
+    boon: '+75% crystal mining & combat laser power',
+    curse: '-25 max fuel capacity',
+    desc: '+75% mining & combat laser power, but -25 max fuel.',
+    apply: (run) => { run.laserPowerMult = (run.laserPowerMult ?? 1.0) * 1.75; run.bonusFuel -= 25; }
   },
   {
-    id: 'eco_burn',
-    name: 'ION THRIFTER',
-    tag: 'FUEL',
-    desc: '-22% fuel burn when firing a single steering thruster.',
-    apply: (run) => { run.perks.ecoSingle = true; }
+    id: 'point_defense',
+    name: 'POINT-DEFENSE LASER',
+    tag: 'DEFENSE',
+    boon: 'Auto-lasers incoming meteors out of the sky',
+    curse: '-35% crystal mining & combat laser speed',
+    desc: 'Auto-shoots incoming meteors with your laser, but -35% laser mining speed.',
+    apply: (run) => {
+      run.perks.pointDefense = true;
+      run.laserPowerMult = (run.laserPowerMult ?? 1.0) * 0.65;
+    }
   }
 ];
 
@@ -231,7 +261,7 @@ export const WORKSHOP_UPGRADES = [
   {
     id: 'hull',
     name: 'HULL ARMOR',
-    desc: '+25 max hull & +25 HP',
+    desc: '+25 max hull & -14% alien/tentacle dmg',
     baseCost: 70,
     stepCost: 55,
     maxLevel: 5,
@@ -257,6 +287,45 @@ export const WORKSHOP_UPGRADES = [
     maxLevel: 4,
     getLevel: (run) => run.upgrades.light,
     buy: (run) => { run.upgrades.light++; run.lightLevel++; }
+  },
+  {
+    id: 'turnRate',
+    name: 'RCS GYROS',
+    desc: '+18% turn rate & rotation snap',
+    baseCost: 55,
+    stepCost: 45,
+    maxLevel: 4,
+    getLevel: (run) => run.upgrades.turnRate || 0,
+    buy: (run) => {
+      run.upgrades.turnRate = (run.upgrades.turnRate || 0) + 1;
+      run.gyroBonus += 0.18;
+    }
+  },
+  {
+    id: 'ablative',
+    name: 'ABLATIVE SHIELD',
+    desc: '-22% atmospheric reentry heat damage',
+    baseCost: 55,
+    stepCost: 50,
+    maxLevel: 4,
+    getLevel: (run) => run.upgrades.ablative || 0,
+    buy: (run) => {
+      run.upgrades.ablative = (run.upgrades.ablative || 0) + 1;
+      run.heatShieldMult = (run.heatShieldMult ?? 1.0) * 0.78;
+    }
+  },
+  {
+    id: 'laser',
+    name: 'LASER AMPLIFIER',
+    desc: '+35% crystal mining & combat laser power',
+    baseCost: 60,
+    stepCost: 50,
+    maxLevel: 4,
+    getLevel: (run) => run.upgrades.laser || 0,
+    buy: (run) => {
+      run.upgrades.laser = (run.upgrades.laser || 0) + 1;
+      run.laserPowerMult = (run.laserPowerMult ?? 1.0) * 1.35;
+    }
   }
 ];
 
@@ -335,9 +404,9 @@ export function clearAutoSave() {
   }
 }
 
-export function computeReviveCost(sectorNum, revivesUsed = 0) {
-  // Scales up cleanly with sector depth (+2◆ per sector, +2◆ per prior revive in run)
-  return 2 * Math.max(1, sectorNum) + revivesUsed * 2;
+export function computeReviveCost() {
+  // Flat crystal cost for respawns (never scales up)
+  return 5;
 }
 
 export function createInitialRunStats() {
@@ -348,9 +417,9 @@ export function createInitialRunStats() {
     chassis: ch,
     ownedChassis: [ch.id],
     sector: 1,
-    credits: 40,
+    credits: 0,
     crystals: 0,
-    totalEarned: 40,
+    totalEarned: 0,
     deliveriesCompleted: 0,
     crystalsCollected: 0,
     revivesUsed: 0,
@@ -362,6 +431,8 @@ export function createInitialRunStats() {
     bonusHull: 0,
     safeSpeedBonus: 0,
     damageMult: 1.0,
+    heatShieldMult: 1.0,
+    laserPowerMult: 1.0,
     gyroBonus: 0,
     scoopRadius: 16,
     bonusCrystalChance: 0,
@@ -376,7 +447,10 @@ export function createInitialRunStats() {
       efficiency: 0,
       hull: 0,
       struts: 0,
-      light: 0
+      light: 0,
+      turnRate: 0,
+      ablative: 0,
+      laser: 0
     }
   };
 }

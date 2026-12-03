@@ -7,6 +7,7 @@ export function buildSprites() {
     drawCargo,
     drawProp,
     drawDome,
+    drawBaseComplex,
     drawBeacon,
     drawColonist,
     drawCollectibleCrystal
@@ -601,6 +602,8 @@ function drawCargo(ctx, x, y, style) {
   const styles = {
     standard: { body: '#ff9636', dark: '#9e2e5c', hi: '#fff08a' },
     fragile: { body: '#00f2ad', dark: '#0b6e78', hi: '#c2ffef' },
+    dynamite: { body: '#ff2b4a', dark: '#780b23', hi: '#ffe066' },
+    relic: { body: '#ffcf54', dark: '#7d1561', hi: '#fff8cc' },
     heavy: { body: '#00e5ff', dark: '#6a1fd1', hi: '#e6ffff' },
     colonist: { body: '#ff3ba7', dark: '#7d1261', hi: '#ffc9ea' }
   };
@@ -620,6 +623,31 @@ function drawCargo(ctx, x, y, style) {
   ctx.fillStyle = s.hi;
   roundRect(ctx, -2.4, -1.8, 4.8, 1.1, 0.5);
   ctx.fill();
+
+  if (style === 'dynamite') {
+    // Black hazard bands + bright explosive warning stripe
+    ctx.fillStyle = '#14082b';
+    ctx.fillRect(-1.5, -2.4, 0.9, 4.8);
+    ctx.fillRect(0.6, -2.4, 0.9, 4.8);
+    ctx.fillStyle = '#fff399';
+    ctx.beginPath();
+    ctx.arc(0, -1.2, 0.75, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (style === 'relic') {
+    // Glowing magenta & cyan relic diamond emblem
+    ctx.fillStyle = '#ff2e97';
+    ctx.beginPath();
+    ctx.moveTo(0, -2.0);
+    ctx.lineTo(1.7, 0);
+    ctx.lineTo(0, 2.0);
+    ctx.lineTo(-1.7, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#00f5ff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.75, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -865,6 +893,97 @@ function drawDome(ctx, x, y, time) {
   roundRect(ctx, -2.0, -3.0, 4.0, 3.2, 0.8);
   ctx.fill();
 
+  ctx.restore();
+}
+
+// Grand Home Base Command Complex: oversized emerald-gold Command Bio-Dome, fuel silos, comms dish & tower!
+function drawBaseComplex(ctx, pad, time) {
+  const pulse = 0.65 + Math.sin(time * 3.2) * 0.35;
+  const blink = Math.sin(time * 5.2) > 0;
+
+  // --- 1. LEFT SIDE: Grand Command Bio-Dome with Golden Ribs & Spire Beacon ---
+  ctx.save();
+  const domeCx = pad.leftPx - 16;
+  const domeY = pad.y + 1;
+  ctx.translate(domeCx, domeY);
+
+  // Lush emerald-cyan atmospheric halo
+  const halo = ctx.createRadialGradient(0, -8, 2, 0, -8, 26);
+  halo.addColorStop(0, `rgba(0, 255, 170, ${(0.36 * pulse).toFixed(3)})`);
+  halo.addColorStop(0.55, 'rgba(0, 245, 255, 0.16)');
+  halo.addColorStop(1, 'rgba(0, 255, 170, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, -8, 26, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Top spire antenna on dome crown
+  ctx.strokeStyle = '#525b6b';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(0, -16.5);
+  ctx.lineTo(0, -23.5);
+  ctx.stroke();
+  ctx.fillStyle = blink ? '#00ffaa' : '#525b6b';
+  ctx.beginPath();
+  ctx.arc(0, -24, 1.55, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Large Bio-Dome glass shell
+  const glass = ctx.createLinearGradient(-12, -17, 12, -3);
+  glass.addColorStop(0, '#e6fff7');
+  glass.addColorStop(0.38, '#00ffaa');
+  glass.addColorStop(0.75, '#00b8d4');
+  glass.addColorStop(1, '#311263');
+  ctx.fillStyle = glass;
+  ctx.strokeStyle = '#120726';
+  ctx.lineWidth = 0.95;
+  ctx.beginPath();
+  ctx.arc(0, -4.6, 12.6, Math.PI, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Dark gunmetal gray structural dome ribs
+  ctx.strokeStyle = 'rgba(72, 80, 96, 0.84)';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.ellipse(0, -4.6, 5.4, 12.4, 0, Math.PI, 0);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(0, -17.0);
+  ctx.lineTo(0, -4.6);
+  ctx.stroke();
+
+  // Crisp specular highlight arc
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.86)';
+  ctx.lineWidth = 1.3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(0, -4.6, 9.8, Math.PI * 1.14, Math.PI * 1.44);
+  ctx.stroke();
+
+  // Reinforced metallic habitat base collar
+  ctx.fillStyle = '#3f2a6b';
+  ctx.strokeStyle = '#120726';
+  ctx.lineWidth = 0.85;
+  roundRect(ctx, -14.8, -5.2, 29.6, 5.6, 1.3);
+  ctx.fill();
+  ctx.stroke();
+
+  // Dark gunmetal trim stripe
+  ctx.fillStyle = '#525b6b';
+  ctx.fillRect(-13.8, -5.0, 27.6, 0.9);
+
+  // Illuminated Command Bay windows + emerald central airlock
+  ctx.fillStyle = '#00ffaa';
+  roundRect(ctx, -2.5, -3.6, 5.0, 3.6, 0.8);
+  ctx.fill();
+  ctx.fillStyle = '#636e82';
+  roundRect(ctx, -10.8, -3.2, 3.6, 1.8, 0.5);
+  ctx.fill();
+  roundRect(ctx, 7.2, -3.2, 3.6, 1.8, 0.5);
+  ctx.fill();
   ctx.restore();
 }
 

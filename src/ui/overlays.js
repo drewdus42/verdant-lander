@@ -79,6 +79,8 @@ export function renderOverlay(root, kind, engine, meta, saveMetaFn, toastFn) {
     buildBasePanel(panel, engine, toastFn);
   } else if (kind === 'draft') {
     buildDraftPanel(panel, engine);
+  } else if (kind === 'crate') {
+    buildCratePanel(panel, engine, toastFn);
   } else if (kind === 'paused') {
     buildPausePanel(panel, engine, meta, saveMetaFn);
   } else if (kind === 'debug') {
@@ -168,7 +170,7 @@ function buildBasePanel(panel, engine, toastFn) {
   const rs = engine.runStats;
   const l = engine.lander;
   const quotaMet = rs.sectorDeliveries >= rs.sectorQuota;
-  const openContracts = engine.contracts.filter((c) => !c.completed);
+  const offeredContracts = engine.getOfferedContracts ? engine.getOfferedContracts() : engine.contracts.filter((c) => !c.completed);
   const activeTab = engine.baseTab || 'missions';
 
   // Docking at Base refills both Fuel and Hull to 100%!
@@ -197,7 +199,7 @@ function buildBasePanel(panel, engine, toastFn) {
     ` : ''}
 
     <div class="base-tabs" role="tablist">
-      <button class="base-tab ${activeTab === 'missions' ? 'active' : ''}" data-tab="missions" role="tab">MISSIONS (${openContracts.length})</button>
+      <button class="base-tab ${activeTab === 'missions' ? 'active' : ''}" data-tab="missions" role="tab">MISSIONS (${offeredContracts.length})</button>
       <button class="base-tab ${activeTab === 'workshop' ? 'active' : ''}" data-tab="workshop" role="tab">WORKSHOP</button>
       <button class="base-tab ${activeTab === 'landers' ? 'active' : ''}" data-tab="landers" role="tab">LANDERS</button>
     </div>
@@ -233,8 +235,8 @@ function buildBasePanel(panel, engine, toastFn) {
       </div>
 
       <div class="section-head">
-        <span>DELIVERY &amp; TRANSPORT CONTRACTS</span>
-        <span>CR + SPEED BONUS</span>
+        <span>AVAILABLE MISSIONS (3 ROTATING)</span>
+        <span>ROTATES EACH COMPLETION</span>
       </div>
       <div class="grid-cards" id="contracts-grid"></div>
 
@@ -245,15 +247,19 @@ function buildBasePanel(panel, engine, toastFn) {
     `;
 
     const cGrid = body.querySelector('#contracts-grid');
-    if (openContracts.length === 0) {
+    if (offeredContracts.length === 0) {
       cGrid.innerHTML = `<div class="card-desc">All contracts in Sector ${rs.sector} cleared! Ascend to Sector ${rs.sector + 1} for your free Roguelike Perk Draft.</div>`;
     } else {
-      for (const c of openContracts) {
+      for (const c of offeredContracts) {
         const isActive = engine.activeMission && engine.activeMission.id === c.id;
-        const zoneClass = c.zoneTag.includes('CAVE') ? 'cave' : 'surface';
-        const riskClass = c.riskTag === 'HEAVY' ? 'heavy' : c.riskTag === 'FRAGILE' || c.riskTag === 'GENTLE' ? 'fragile' : '';
-        const fromPad = engine.world.pads.find((p) => p.id === c.fromPadId);
-        const toPad = engine.world.pads.find((p) => p.id === c.toPadId);
+        const zoneClass = c.zoneTag.includes('CAVE') || c.zoneTag.includes('INVASION') ? 'cave' : 'surface';
+        const riskClass =
+          c.riskTag === 'HEAVY' || c.riskTag === '3 PICKUPS' ? 'heavy'
+          : c.riskTag === 'EXPLOSIVE' || c.riskTag === 'COMBAT' || c.riskTag === 'FRAGILE' || c.riskTag === 'GENTLE' ? 'fragile'
+          : c.riskTag === 'STUNTS' ? 'cave' : '';
+        const showDist = c.type !== 'invasion' && c.type !== 'multi_pickup';
+        const fromPad = showDist ? engine.world.pads.find((p) => p.id === c.fromPadId) : null;
+        const toPad = showDist ? engine.world.pads.find((p) => p.id === c.toPadId) : null;
         const distM = fromPad && toPad ? Math.round(Math.hypot(toPad.x - fromPad.x, toPad.y - fromPad.y) / 8) : null;
 
         const card = document.createElement('div');
@@ -266,7 +272,9 @@ function buildBasePanel(panel, engine, toastFn) {
           <div class="card-desc">${c.desc}</div>
           <div class="card-footer">
             <span class="card-tag ${riskClass}">${c.riskTag}</span>
-            <span style="color: var(--accent-amber)">+${Math.round(c.reward * rs.payoutMult)} CR ${isActive ? '✓' : ''}</span>
+            <span style="color: var(--accent-amber)">
+              +${Math.round(c.reward * rs.payoutMult)} CR${c.type === 'thrill_seeker' ? '+' : ''}${c.crystalReward ? ` <span style="color: var(--accent-cyan)">+${c.crystalReward} ◆</span>` : ''} ${isActive ? '✓' : ''}
+            </span>
           </div>
         `;
         card.addEventListener('click', () => {
@@ -300,15 +308,22 @@ function buildBasePanel(panel, engine, toastFn) {
     const curEff = Math.round(1600 / (st.fuelBurn * rs.burnMult));
     const curHull = Math.round(st.maxHull + rs.bonusHull);
     const curSafe = Math.round(st.safeSpeed + rs.safeSpeedBonus);
+    const stockTurn = +st.turnRate.toFixed(1);
+    const curTurn = +(st.turnRate * (1 + (rs.gyroBonus || 0))).toFixed(1);
     const stockLight = st.bonusLight || 0;
     const curLight = (rs.lightLevel || 0) + (rs.perks.floodlight ? 1 : 0);
+    const curHeatResist = Math.round((1 - (rs.heatShieldMult ?? 1.0)) * 100);
+    const curLaser = +(rs.laserPowerMult ?? 1.0).toFixed(1);
 
     const statRows = [
       { label: 'THRUST', stock: st.thrust, cur: curThrust, max: 270, fmt: (v) => `${v}` },
+      { label: 'TURN RATE', stock: stockTurn, cur: curTurn, max: 6.5, fmt: (v) => v.toFixed(1) },
       { label: 'MAX FUEL', stock: st.maxFuel, cur: curFuel, max: 290, fmt: (v) => `${v}` },
       { label: 'EFFICIENCY', stock: stockEff, cur: curEff, max: 260, fmt: (v) => `${v}` },
       { label: 'MAX HULL', stock: st.maxHull, cur: curHull, max: 300, fmt: (v) => `${v}` },
       { label: 'SAFE LANDING', stock: st.safeSpeed, cur: curSafe, max: 115, fmt: (v) => `${v}` },
+      { label: 'HEAT SHIELD', stock: 0, cur: curHeatResist, max: 75, fmt: (v) => `${v}%` },
+      { label: 'LASER POWER', stock: 1.0, cur: curLaser, max: 3.5, fmt: (v) => `${v.toFixed(1)}×` },
       { label: 'FLOODLIGHT', stock: stockLight, cur: curLight, max: 6, fmt: (v) => `LV ${v}` }
     ];
 
@@ -316,7 +331,7 @@ function buildBasePanel(panel, engine, toastFn) {
       const basePct = Math.max(0, Math.min(100, (row.stock / row.max) * 100));
       const totalPct = Math.max(basePct, Math.min(100, (row.cur / row.max) * 100));
       const gainPct = Math.max(0, totalPct - basePct);
-      const diff = row.cur - row.stock;
+      const diff = +(row.cur - row.stock).toFixed(1);
       return `
         <div class="stat-diff-row">
           <div class="stat-diff-top">
@@ -468,7 +483,7 @@ function buildDraftPanel(panel, engine) {
   const rs = engine.runStats;
   panel.innerHTML = `
     <h2 class="panel-title">SECTOR ${rs.sector} CLEARED!</h2>
-    <div class="panel-subtitle">CHOOSE 1 ROGUELIKE MODULE FOR SECTOR ${rs.sector + 1}</div>
+    <div class="panel-subtitle">CHOOSE 1 MONKEY'S-PAW MODULE FOR SECTOR ${rs.sector + 1} (BOON + CURSE)</div>
     <div class="grid-cards" id="draft-grid"></div>
   `;
 
@@ -481,9 +496,12 @@ function buildDraftPanel(panel, engine) {
         <span>${perk.name}</span>
         <span class="card-tag cave">${perk.tag}</span>
       </div>
-      <div class="card-desc">${perk.desc}</div>
+      <div class="card-desc">
+        <div style="color: var(--accent-green); margin-bottom: 3px;">▲ ${perk.boon || perk.desc}</div>
+        ${perk.curse ? `<div style="color: #ff5c7a;">▼ ${perk.curse}</div>` : ''}
+      </div>
       <div class="card-footer">
-        <span style="color: var(--accent-green)">INSTALL MODULE &gt;</span>
+        <span style="color: var(--accent-amber)">ACCEPT TRADE-OFF &gt;</span>
       </div>
     `;
     card.addEventListener('click', () => {
@@ -491,6 +509,35 @@ function buildDraftPanel(panel, engine) {
     });
     grid.appendChild(card);
   }
+}
+
+function buildCratePanel(panel, engine) {
+  panel.innerHTML = `
+    <h2 class="panel-title">MYSTERY RELIC CRATE</h2>
+    <div class="panel-subtitle">HEAVY SALVAGE DELIVERED TO HOME BASE</div>
+    <div class="card" style="cursor: default; margin-bottom: 10px;">
+      <div class="card-header">
+        <span>ARE YOU SURE YOU WANT TO OPEN IT?</span>
+        <span class="card-tag heavy">RELIC</span>
+      </div>
+      <div class="card-desc">
+        Cracking this sealed crate immediately binds a <strong>random Monkey's-Paw Perk</strong> to your lander — one powerful boon paired with one limiting curse!
+        <br><br>
+        Or keep it sealed and sell it to the Guild for a safe <strong>+50 CR</strong>.
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="px-btn" id="btn-crate-open">OPEN CRATE (RANDOM PERK)</button>
+      <button class="px-btn px-btn-amber" id="btn-crate-sell">SELL SEALED (+50 CR)</button>
+    </div>
+  `;
+
+  panel.querySelector('#btn-crate-open').addEventListener('click', () => {
+    engine.openMysteryCrate();
+  });
+  panel.querySelector('#btn-crate-sell').addEventListener('click', () => {
+    engine.sellMysteryCrate();
+  });
 }
 
 function buildPausePanel(panel, engine, meta, saveMetaFn) {
@@ -696,6 +743,7 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
       <div class="btn-row">
         <button class="px-btn px-btn-amber" id="dbg-next-sec">NEXT SECTOR (${rs.sector + 1})</button>
         <button class="px-btn px-btn-secondary" id="dbg-draft">PERK DRAFT</button>
+        <button class="px-btn px-btn-secondary" id="dbg-refresh-missions">REFRESH 3 MISSIONS</button>
         <button class="px-btn px-btn-secondary" id="dbg-currency">+500 CR / +20 ◆</button>
         <button class="px-btn px-btn-secondary" id="dbg-refill">REFILL 100%</button>
       </div>
@@ -751,6 +799,12 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
   panel.querySelector('#dbg-draft').addEventListener('click', () => {
     engine.audio.playClick();
     engine.startSectorDraft();
+  });
+
+  panel.querySelector('#dbg-refresh-missions').addEventListener('click', () => {
+    engine.debugRefreshMissions();
+    toastFn?.('DEBUG: REFRESHED 3 AVAILABLE MISSIONS', false);
+    refresh();
   });
 
   panel.querySelector('#dbg-currency').addEventListener('click', () => {

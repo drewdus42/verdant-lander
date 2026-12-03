@@ -67,20 +67,50 @@ function updateHud(engine) {
   updateCameraButton(engine);
 
   const m = engine.activeMission;
+  const crateSuffix = engine.mysteryCrate && engine.mysteryCrate.pickedUp && !engine.mysteryCrate.delivered
+    ? ' · ★ RELIC CRATE ABOARD'
+    : '';
   if (m) {
     hudBanner.classList.remove('hidden');
-    if (!m.pickedUp) {
-      hudBanner.textContent = `PICKUP: ${m.title} @ ${m.fromName}`;
+    if (m.type === 'invasion') {
+      hudBanner.textContent = `INVASION: DESTROY ALIEN PODS (${m.podsDestroyed || 0}/${m.podCount || 3}) · LAND NEAR PODS${crateSuffix}`;
+    } else if (m.type === 'tentacles') {
+      hudBanner.textContent = `INFESTATION @ ${m.toName}: TENTACLES CLEARED (${m.tentaclesCleared || 0}/${m.tentacleCount || 5}) · LAND & LASER${crateSuffix}`;
+    } else if (m.type === 'multi_pickup') {
+      const got = (m.collectedPadIds || []).length;
+      const total = (m.sourcePadIds || []).length || 3;
+      if (!m.pickedUp) {
+        hudBanner.textContent = `MULTI-PICKUP (${got}/${total}): COLLECT CARGO FROM HIGHLIGHTED PADS${crateSuffix}`;
+      } else {
+        hudBanner.textContent = `DELIVER ALL ${total} CRATES TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} CR)${crateSuffix}`;
+      }
+    } else if (m.type === 'thrill_seeker') {
+      if (!m.pickedUp) {
+        hudBanner.textContent = `PICKUP: ${m.title} @ ${m.fromName}${crateSuffix}`;
+      } else {
+        hudBanner.textContent = `THRILL RIDE -> ${m.toName} · FLIPS ${m.flips || 0} · HANG ${(m.hangTime || 0).toFixed(1)}s (+${m.stuntBonus || 0} CR)${crateSuffix}`;
+      }
+    } else if (m.explosive) {
+      if (!m.pickedUp) {
+        hudBanner.textContent = `PICKUP DYNAMITE: ${m.title} @ ${m.fromName}${crateSuffix}`;
+      } else {
+        hudBanner.textContent = `⚠ DYNAMITE -> ${m.toName} (NO HITS! +${Math.round(m.reward * rs.payoutMult)} CR)${crateSuffix}`;
+      }
+    } else if (!m.pickedUp) {
+      hudBanner.textContent = `PICKUP: ${m.title} @ ${m.fromName}${crateSuffix}`;
     } else {
       const timerTxt = m.departedStartPad ? ` · ${(m.flightTime || 0).toFixed(1)}s` : '';
-      hudBanner.textContent = `DELIVER TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} CR${timerTxt})`;
+      hudBanner.textContent = `DELIVER TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} CR${timerTxt})${crateSuffix}`;
     }
+  } else if (crateSuffix) {
+    hudBanner.classList.remove('hidden');
+    hudBanner.textContent = '★ HEAVY RELIC CRATE ABOARD! RETURN TO BASE TO OPEN OR SELL (50 CR)';
   } else if (rs.sectorDeliveries >= rs.sectorQuota) {
     hudBanner.classList.remove('hidden');
     hudBanner.textContent = 'QUOTA MET! LAND AT BASE TO UPGRADE & ASCEND';
   } else {
     hudBanner.classList.remove('hidden');
-    hudBanner.textContent = 'LAND AT BASE FOR NEXT CONTRACT';
+    hudBanner.textContent = atBase ? 'DOCKED AT BASE · OPEN BASE TO CHOOSE A MISSION' : 'LAND AT BASE TO CHOOSE A MISSION';
   }
 }
 

@@ -553,8 +553,11 @@ export class PixelRenderer {
     this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, false);
     this.drawPonds(ctx, world, camX, camY, viewW, viewH, time, false);
 
-    // Crystal outcrop bloom sits under the terrain pass so rock masks it
+    // Crystal outcrop bloom & squirming pad tentacles sit under terrain/pads so rock & deck mask their roots
     this.drawPropGlows(ctx, world, camX, camY, viewW, viewH, time);
+    if (state.padTentacles && state.padTentacles.length > 0) {
+      this.drawPadTentacles(ctx, state.padTentacles, time);
+    }
 
     // Live Native-DPI Vector Terrain & Landing Pads (infinitely sharp at any zoom!)
     this.drawVectorTerrain(ctx, world, camX, camY, viewW, viewH);
@@ -563,8 +566,20 @@ export class PixelRenderer {
     this.drawWaterfalls(ctx, world, camX, camY, viewW, viewH, time);
 
     this.drawProps(ctx, world, camX, camY, viewW, viewH, time);
-    this.drawHarvestBeams(ctx, state.harvestBeams, time);
+    if (state.mysteryCrate && !state.mysteryCrate.pickedUp && !state.mysteryCrate.delivered) {
+      this.drawMysteryCrate(ctx, state.mysteryCrate, time);
+    }
+    if (state.alienPods && state.alienPods.length > 0) {
+      this.drawAlienPods(ctx, state.alienPods, time);
+    }
     this.drawPads(ctx, world, camX, camY, viewW, viewH, time, activeMission);
+    this.drawHarvestBeams(ctx, state.harvestBeams, time);
+    if (state.defenseBeams && state.defenseBeams.length > 0) {
+      this.drawHarvestBeams(ctx, state.defenseBeams, time);
+    }
+    if (state.alienBolts && state.alienBolts.length > 0) {
+      this.drawAlienBolts(ctx, state.alienBolts);
+    }
     this.drawCollectibles(ctx, world, camX, camY, viewW, viewH, time);
     this.drawParticles(ctx, particles, world);
     if (state.meteors && state.meteors.length > 0) {
@@ -574,6 +589,9 @@ export class PixelRenderer {
     if (!lander.crashed) {
       this.drawHangingCargo(ctx, state);
       this.drawLander(ctx, lander, time, activeMission);
+      if (state.reentryIntensity > 0.02) {
+        this.drawReentryEffect(ctx, lander, state.reentryIntensity, time);
+      }
     }
 
     // Translucent ocean & pond surface shimmer + neon wave crests over submerged lander!
@@ -1259,30 +1277,55 @@ export class PixelRenderer {
       const flicker = 0.82 + Math.sin(time * 62 + b.x0 * 0.05) * 0.18;
       const alpha = (1 - prog * 0.35) * flicker;
 
-      ctx.strokeStyle = `rgba(255, 70, 190, ${(0.5 * alpha).toFixed(3)})`;
-      ctx.lineWidth = 3.6;
+      const isCombat = !!b.isCombat;
+      const isDefense = !!b.isDefense;
+      ctx.strokeStyle = isDefense
+        ? `rgba(0, 245, 255, ${(0.78 * alpha).toFixed(3)})`
+        : isCombat
+          ? `rgba(255, 56, 80, ${(0.72 * alpha).toFixed(3)})`
+          : `rgba(255, 70, 190, ${(0.5 * alpha).toFixed(3)})`;
+      ctx.lineWidth = isCombat ? 4.4 : isDefense ? 4.0 : 3.6;
       ctx.beginPath();
       ctx.moveTo(b.x0, b.y0);
       ctx.lineTo(b.x1, b.y1);
       ctx.stroke();
 
-      ctx.strokeStyle = `rgba(190, 245, 255, ${(0.95 * alpha).toFixed(3)})`;
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = isCombat
+        ? `rgba(255, 244, 176, ${(0.98 * alpha).toFixed(3)})`
+        : `rgba(190, 245, 255, ${(0.95 * alpha).toFixed(3)})`;
+      ctx.lineWidth = isCombat ? 1.8 : 1.4;
       ctx.beginPath();
       ctx.moveTo(b.x0, b.y0);
       ctx.lineTo(b.x1, b.y1);
       ctx.stroke();
 
-      // Impact flare on the shards
-      const flare = 5 + Math.sin(time * 40 + b.x1) * 1.6 + prog * 3;
+      // Impact flare on target
+      const flare = (isCombat ? 6.5 : 5) + Math.sin(time * 40 + b.x1) * 1.6 + prog * 3;
       const grad = ctx.createRadialGradient(b.x1, b.y1, 0.5, b.x1, b.y1, flare * 2.6);
-      grad.addColorStop(0, `rgba(255, 255, 255, ${(0.9 * alpha).toFixed(3)})`);
-      grad.addColorStop(0.4, `rgba(255, 92, 220, ${(0.55 * alpha).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(120, 60, 255, 0)');
+      grad.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * alpha).toFixed(3)})`);
+      grad.addColorStop(0.4, isCombat
+        ? `rgba(255, 110, 48, ${(0.68 * alpha).toFixed(3)})`
+        : `rgba(255, 92, 220, ${(0.55 * alpha).toFixed(3)})`);
+      grad.addColorStop(1, isCombat ? 'rgba(255, 30, 70, 0)' : 'rgba(120, 60, 255, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(b.x1, b.y1, flare * 2.6, 0, Math.PI * 2);
       ctx.fill();
+
+      // Continuous mining progress bar above crystal outcrop
+      if (!isCombat && b.progress > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'source-over';
+        const bw = 13;
+        const bh = 2.2;
+        const bx = b.x1 - bw * 0.5;
+        const by = b.y1 - 12;
+        ctx.fillStyle = 'rgba(10, 4, 24, 0.85)';
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.fillStyle = '#00f5ff';
+        ctx.fillRect(bx, by, bw * Math.min(1, b.progress), bh);
+        ctx.restore();
+      }
     }
     ctx.restore();
   }
@@ -1298,21 +1341,47 @@ export class PixelRenderer {
   drawPads(ctx, world, camX, camY, viewW, viewH, time, activeMission) {
     const pulse = Math.sin(time * 5.5) > 0;
     for (const pad of world.pads) {
-      if (pad.rightPx < camX - 50 || pad.leftPx > camX + viewW + 50) continue;
-      if (pad.y < camY - 50 || pad.y > camY + viewH + 50) continue;
+      const padMargin = pad.isBase ? 95 : 50;
+      if (pad.rightPx < camX - padMargin || pad.leftPx > camX + viewW + padMargin) continue;
+      if (pad.y < camY - padMargin || pad.y > camY + viewH + padMargin) continue;
 
-      const domeX = pad.domeSide === -1 ? pad.leftPx - 23 : pad.rightPx + 3;
-      this.sprites.drawDome(ctx, domeX, pad.y, time);
+      if (pad.isBase) {
+        this.sprites.drawBaseComplex(ctx, pad, time);
+      } else {
+        const domeX = pad.domeSide === -1 ? pad.leftPx - 23 : pad.rightPx + 3;
+        this.sprites.drawDome(ctx, domeX, pad.y, time);
+      }
 
       let glowCol = pad.isBase ? PALETTE.padGlowBase : '#00f5ff';
-      let label = pad.isBase ? 'BASE' : '';
+      let label = pad.isBase ? '★ BASE' : '';
       let isTarget = false;
 
-      if (activeMission) {
-        if (!activeMission.pickedUp && activeMission.fromPadId === pad.id) {
+      let isPickupPad = false;
+      if (activeMission && activeMission.type !== 'invasion') {
+        if (activeMission.type === 'tentacles') {
+          if (activeMission.toPadId === pad.id) {
+            glowCol = '#ff3864';
+            label = 'INFESTED';
+            isTarget = true;
+          }
+        } else if (activeMission.type === 'multi_pickup') {
+          const collected = activeMission.collectedPadIds || [];
+          const sources = activeMission.sourcePadIds || [];
+          if (!activeMission.pickedUp && sources.includes(pad.id) && !collected.includes(pad.id)) {
+            glowCol = PALETTE.padGlowActive;
+            label = 'PICKUP';
+            isTarget = true;
+            isPickupPad = true;
+          } else if (activeMission.pickedUp && activeMission.toPadId === pad.id) {
+            glowCol = PALETTE.padGlowDest;
+            label = 'DROP';
+            isTarget = true;
+          }
+        } else if (!activeMission.pickedUp && activeMission.fromPadId === pad.id) {
           glowCol = PALETTE.padGlowActive;
           label = 'PICKUP';
           isTarget = true;
+          isPickupPad = true;
         } else if (activeMission.pickedUp && activeMission.toPadId === pad.id) {
           glowCol = PALETTE.padGlowDest;
           label = 'DROP';
@@ -1326,7 +1395,7 @@ export class PixelRenderer {
       if (isTarget) {
         ctx.save();
         const beam = ctx.createLinearGradient(pad.x, pad.y, pad.x, pad.y - 34);
-        beam.addColorStop(0, activeMission.pickedUp ? 'rgba(255, 207, 84, 0.36)' : 'rgba(0, 245, 255, 0.38)');
+        beam.addColorStop(0, !isPickupPad ? 'rgba(255, 207, 84, 0.36)' : 'rgba(0, 245, 255, 0.38)');
         beam.addColorStop(1, 'rgba(255, 46, 151, 0)');
         ctx.fillStyle = beam;
         ctx.fillRect(pad.leftPx + 2, pad.y - 34, pad.widthPx - 4, 34);
@@ -1343,8 +1412,8 @@ export class PixelRenderer {
         ctx.stroke();
         ctx.restore();
 
-        if (!activeMission.pickedUp) {
-          if (activeMission.type === 'colonist') {
+        if (isPickupPad) {
+          if (activeMission.type === 'colonist' || activeMission.type === 'thrill_seeker') {
             this.sprites.drawColonist(ctx, pad.leftPx + 10, pad.y, time);
           } else {
             this.sprites.drawCargo(ctx, pad.leftPx + 10, pad.y - 2.6, activeMission.cargoStyle);
@@ -1369,7 +1438,10 @@ export class PixelRenderer {
   drawHangingCargo(ctx, state) {
     const cb = state.cargoBody;
     const m = state.activeMission;
-    if (!cb || !cb.active || !m || !m.pickedUp) return;
+    const carryingMission = Boolean(m && m.pickedUp && m.type !== 'invasion' && m.type !== 'tentacles');
+    const carryingCrate = Boolean(state.mysteryCrate && state.mysteryCrate.pickedUp && !state.mysteryCrate.delivered);
+    if (!cb || !cb.active || (!carryingMission && !carryingCrate)) return;
+    const style = carryingMission ? m.cargoStyle : 'relic';
 
     const ax = cb.ax;
     const ay = cb.ay;
@@ -1408,7 +1480,7 @@ export class PixelRenderer {
     // Swinging delivery package suspended from the short rope!
     ctx.translate(cb.x, cb.y);
     ctx.rotate(cb.angle);
-    this.sprites.drawCargo(ctx, 0, 0, m.cargoStyle);
+    this.sprites.drawCargo(ctx, 0, 0, style);
     ctx.restore();
   }
 
@@ -1423,6 +1495,278 @@ export class PixelRenderer {
 
     // Delivery package now hangs dynamically on a short rope (drawn in drawHangingCargo)
     this.sprites.drawLander(ctx, lander.chassisId, lander.leftFlame, lander.rightFlame, time, null);
+    ctx.restore();
+  }
+
+  // Incandescent plasma bow-shock & trailing heat aura when flying fast in atmosphere
+  drawReentryEffect(ctx, lander, intensity, time) {
+    const spd = Math.hypot(lander.vx, lander.vy);
+    if (spd < 1 || intensity <= 0.02) return;
+    const ang = Math.atan2(lander.vy, lander.vx);
+    const flicker = 0.86 + Math.sin(time * 52) * 0.14;
+    const alpha = Math.min(1, intensity) * flicker;
+
+    ctx.save();
+    ctx.translate(lander.x, lander.y);
+    ctx.rotate(ang);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Wide trailing plasma heat wake behind leading bow-shock
+    const wakeLen = 14 + intensity * 26;
+    const wakeGrad = ctx.createLinearGradient(11, 0, -wakeLen, 0);
+    wakeGrad.addColorStop(0, `rgba(255, 250, 210, ${(0.85 * alpha).toFixed(3)})`);
+    wakeGrad.addColorStop(0.28, `rgba(255, 138, 42, ${(0.65 * alpha).toFixed(3)})`);
+    wakeGrad.addColorStop(0.65, `rgba(255, 42, 128, ${(0.35 * alpha).toFixed(3)})`);
+    wakeGrad.addColorStop(1, 'rgba(130, 18, 180, 0)');
+    ctx.fillStyle = wakeGrad;
+    ctx.beginPath();
+    ctx.moveTo(11, 0);
+    ctx.quadraticCurveTo(6, -11 - intensity * 4, -wakeLen, -4 - intensity * 5);
+    ctx.lineTo(-wakeLen * 0.65, 0);
+    ctx.lineTo(-wakeLen, 4 + intensity * 5);
+    ctx.quadraticCurveTo(6, 11 + intensity * 4, 11, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp leading white-gold bow-shock arc
+    ctx.strokeStyle = `rgba(255, 245, 195, ${(0.92 * alpha).toFixed(3)})`;
+    ctx.lineWidth = 1.6 + intensity * 1.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(1.5, 0, 10.5, -Math.PI * 0.44, Math.PI * 0.44);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(255, 112, 52, ${(0.72 * alpha).toFixed(3)})`;
+    ctx.lineWidth = 3.2 + intensity * 1.8;
+    ctx.beginPath();
+    ctx.arc(0.5, 0, 11.4, -Math.PI * 0.52, Math.PI * 0.52);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // Invading Alien Drop Pods (descending with plasma trail or landed & pulsing on the surface)
+  drawAlienPods(ctx, pods, time) {
+    for (const pod of pods) {
+      if (pod.destroyed) continue;
+      const drawY = pod.landed ? pod.y - 6 : (pod.fallY ?? pod.y) - 6;
+      ctx.save();
+      ctx.translate(pod.x, drawY);
+
+      // Descending reentry plasma plume
+      if (!pod.landed) {
+        const tail = ctx.createLinearGradient(0, -4, 0, -34);
+        tail.addColorStop(0, 'rgba(255, 240, 180, 0.9)');
+        tail.addColorStop(0.45, 'rgba(255, 56, 100, 0.65)');
+        tail.addColorStop(1, 'rgba(130, 18, 180, 0)');
+        ctx.fillStyle = tail;
+        ctx.beginPath();
+        ctx.moveTo(-6, -4);
+        ctx.lineTo(0, -34);
+        ctx.lineTo(6, -4);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        // Subtle targeting beacon beam & pulsing crimson ground ring when landed
+        const pulse = 0.55 + Math.sin(time * 7 + pod.x * 0.03) * 0.35;
+        const beam = ctx.createLinearGradient(0, 4, 0, -36);
+        beam.addColorStop(0, `rgba(255, 42, 92, ${(0.34 * pulse).toFixed(3)})`);
+        beam.addColorStop(1, 'rgba(255, 42, 92, 0)');
+        ctx.fillStyle = beam;
+        ctx.fillRect(-5, -36, 10, 40);
+      }
+
+      // Metallic alien drop pod hull (hexagonal crimson/obsidian carapace)
+      const hitFlash = pod.hitFlash > 0;
+      ctx.fillStyle = hitFlash ? '#ffffff' : '#260a38';
+      ctx.strokeStyle = hitFlash ? '#ffcf54' : '#ff3864';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(0, -9);
+      ctx.lineTo(6.5, -2.5);
+      ctx.lineTo(5.2, 5.2);
+      ctx.lineTo(-5.2, 5.2);
+      ctx.lineTo(-6.5, -2.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Alien tripod legs
+      ctx.strokeStyle = '#ff6b8b';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.moveTo(-4.5, 4.2);
+      ctx.lineTo(-7.2, 7.2);
+      ctx.moveTo(4.5, 4.2);
+      ctx.lineTo(7.2, 7.2);
+      ctx.stroke();
+
+      // Glowing alien eye core
+      const eyePulse = 0.72 + Math.sin(time * 9 + (pod.pulsePhase || 0)) * 0.28;
+      ctx.fillStyle = `rgba(255, 56, 100, ${eyePulse.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(0, -1.5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff0b3';
+      ctx.beginPath();
+      ctx.arc(0, -1.5, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Health bar above landed pod
+      if (pod.landed && pod.hp < pod.maxHp) {
+        const bw = 14;
+        const bh = 2.2;
+        ctx.fillStyle = 'rgba(10, 4, 24, 0.85)';
+        ctx.fillRect(-bw * 0.5, -13.5, bw, bh);
+        ctx.fillStyle = '#ff3864';
+        ctx.fillRect(-bw * 0.5, -13.5, bw * Math.max(0, pod.hp / pod.maxHp), bh);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  // Heavy Mystery Relic Crate resting on the surface or cave floor
+  drawMysteryCrate(ctx, crate, time) {
+    if (!crate || crate.pickedUp || crate.delivered) return;
+    const pulse = 0.65 + Math.sin(time * 4.5) * 0.35;
+    ctx.save();
+    // Glowing gold-magenta salvage beacon aura
+    const grad = ctx.createRadialGradient(crate.x, crate.y, 1, crate.x, crate.y, 16);
+    grad.addColorStop(0, `rgba(255, 207, 84, ${(0.55 * pulse).toFixed(3)})`);
+    grad.addColorStop(0.55, `rgba(255, 46, 151, ${(0.28 * pulse).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(255, 46, 151, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(crate.x, crate.y, 16, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle vertical salvage shimmer beam
+    const beam = ctx.createLinearGradient(crate.x, crate.y, crate.x, crate.y - 24);
+    beam.addColorStop(0, `rgba(255, 207, 84, ${(0.32 * pulse).toFixed(3)})`);
+    beam.addColorStop(1, 'rgba(255, 207, 84, 0)');
+    ctx.fillStyle = beam;
+    ctx.fillRect(crate.x - 3.5, crate.y - 24, 7, 24);
+
+    this.sprites.drawCargo(ctx, crate.x, crate.y, 'relic');
+    ctx.restore();
+  }
+
+  // Squirming tapered alien tentacles (wide at base, razor-pointy at tip) emerging from an infested landing pad
+  drawPadTentacles(ctx, tentacles, time) {
+    for (const tent of tentacles) {
+      if (tent.destroyed) continue;
+      const hit = tent.hitFlash > 0;
+      const segs = 8;
+      const pts = [];
+      for (let i = 0; i <= segs; i++) {
+        const f = i / segs;
+        const sway = Math.sin(time * tent.speed + tent.phase + f * 3.8) * (2.2 + f * 5.6)
+          + Math.cos(time * (tent.speed * 0.65) + tent.phase * 1.4 - f * 2.2) * (f * 2.1);
+        pts.push({
+          x: tent.x + sway,
+          y: tent.y + 3.5 - f * (tent.len + 3.5)
+        });
+      }
+
+      // Compute smooth left/right edges tapering from wide base (3.4px) to sharp tip (0.15px)
+      const leftSide = [];
+      const rightSide = [];
+      for (let i = 0; i <= segs; i++) {
+        const f = i / segs;
+        const pPrev = pts[Math.max(0, i - 1)];
+        const pNext = pts[Math.min(segs, i + 1)];
+        const tx = pNext.x - pPrev.x;
+        const ty = pNext.y - pPrev.y;
+        const len = Math.hypot(tx, ty) || 1;
+        const nx = -ty / len;
+        const ny = tx / len;
+        const halfW = 3.4 * Math.pow(1 - f, 1.25) + 0.12;
+        leftSide.push({ x: pts[i].x + nx * halfW, y: pts[i].y + ny * halfW });
+        rightSide.push({ x: pts[i].x - nx * halfW, y: pts[i].y - ny * halfW });
+      }
+
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      // Build tapered tentacle silhouette polygon
+      ctx.beginPath();
+      ctx.moveTo(leftSide[0].x, leftSide[0].y);
+      for (let i = 1; i <= segs; i++) ctx.lineTo(leftSide[i].x, leftSide[i].y);
+      ctx.lineTo(pts[segs].x, pts[segs].y - 1.2); // Sharp pointy tip!
+      for (let i = segs; i >= 0; i--) ctx.lineTo(rightSide[i].x, rightSide[i].y);
+      ctx.closePath();
+
+      const bodyGrad = ctx.createLinearGradient(tent.x, tent.y, pts[segs].x, pts[segs].y);
+      if (hit) {
+        bodyGrad.addColorStop(0, '#ffcf54');
+        bodyGrad.addColorStop(1, '#ffffff');
+      } else {
+        bodyGrad.addColorStop(0, '#5a1070');
+        bodyGrad.addColorStop(0.55, '#d62898');
+        bodyGrad.addColorStop(1, '#ff59b4');
+      }
+      ctx.fillStyle = bodyGrad;
+      ctx.strokeStyle = hit ? '#fff799' : '#260636';
+      ctx.lineWidth = 0.9;
+      ctx.fill();
+      ctx.stroke();
+
+      // Tapering neon acid-green suckers along one edge
+      ctx.fillStyle = hit ? '#ffcf54' : '#b3ff4d';
+      for (let i = 1; i < segs; i += 2) {
+        const f = i / segs;
+        const r = Math.max(0.45, 1.05 * (1 - f * 0.7));
+        ctx.beginPath();
+        ctx.arc(leftSide[i].x, leftSide[i].y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // HP bar above tentacle while being lasered
+      if (tent.hp < tent.maxHp) {
+        const tip = pts[segs];
+        const bw = 11;
+        const bh = 2.0;
+        ctx.fillStyle = 'rgba(10, 4, 24, 0.85)';
+        ctx.fillRect(tip.x - bw * 0.5, tip.y - 6.5, bw, bh);
+        ctx.fillStyle = '#b3ff4d';
+        ctx.fillRect(tip.x - bw * 0.5, tip.y - 6.5, bw * Math.max(0, tent.hp / tent.maxHp), bh);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  // Alien Drop Pod plasma bolts fired at nearby landers
+  drawAlienBolts(ctx, bolts) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const b of bolts) {
+      const spd = Math.hypot(b.vx, b.vy) || 1;
+      const tx = b.x - (b.vx / spd) * 7.5;
+      const ty = b.y - (b.vy / spd) * 7.5;
+
+      // Glowing crimson-lime plasma streak
+      ctx.strokeStyle = 'rgba(255, 56, 100, 0.75)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#d4ff6e';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -1542,10 +1886,10 @@ export class PixelRenderer {
     const ratio = lw / cssW;
 
     lctx.clearRect(0, 0, lw, lh);
-    // Darker moody caves by default (challenging, not pitch black) so Cave Floodlight is a real upgrade!
+    // Deep pitch-dark caves by default so upgrading Cave Floodlight feels essential!
     const hasFloodlight = (runStats.lightLevel || 0) > 0 || Boolean(runStats.perks.floodlight);
-    const darkness = caveBlend * (hasFloodlight ? 0.66 : 0.80);
-    lctx.fillStyle = `rgba(7, 2, 20, ${darkness.toFixed(3)})`;
+    const darkness = caveBlend * (hasFloodlight ? 0.86 : 0.96);
+    lctx.fillStyle = `rgba(4, 1, 14, ${darkness.toFixed(3)})`;
     lctx.fillRect(0, 0, lw, lh);
 
     lctx.save();
@@ -1554,11 +1898,11 @@ export class PixelRenderer {
     lctx.globalCompositeOperation = 'destination-out';
 
     if (!hasFloodlight) {
-      // No floodlight installed yet: only a modest close cockpit glow around the lander
-      const dimR = 28;
-      const gDim = lctx.createRadialGradient(lander.x, lander.y, 4, lander.x, lander.y, dimR);
-      gDim.addColorStop(0, 'rgba(255,255,255,0.68)');
-      gDim.addColorStop(0.6, 'rgba(255,255,255,0.32)');
+      // No floodlight installed yet: tight dim cockpit glow around the lander
+      const dimR = 22;
+      const gDim = lctx.createRadialGradient(lander.x, lander.y, 3, lander.x, lander.y, dimR);
+      gDim.addColorStop(0, 'rgba(255,255,255,0.62)');
+      gDim.addColorStop(0.55, 'rgba(255,255,255,0.22)');
       gDim.addColorStop(1, 'rgba(255,255,255,0)');
       lctx.fillStyle = gDim;
       lctx.beginPath();
@@ -1612,12 +1956,25 @@ export class PixelRenderer {
 
     for (const pad of world.pads) {
       if (!pad.isCave) continue;
-      const gp = lctx.createRadialGradient(pad.x, pad.y - 10, 6, pad.x, pad.y - 10, 48);
-      gp.addColorStop(0, 'rgba(255,255,255,0.84)');
+      // Soft pad deck visibility
+      const gp = lctx.createRadialGradient(pad.x, pad.y - 8, 4, pad.x, pad.y - 8, 42);
+      gp.addColorStop(0, 'rgba(255,255,255,0.72)');
       gp.addColorStop(1, 'rgba(255,255,255,0)');
       lctx.fillStyle = gp;
       lctx.beginPath();
-      lctx.arc(pad.x, pad.y - 10, 48, 0, Math.PI * 2);
+      lctx.arc(pad.x, pad.y - 8, 42, 0, Math.PI * 2);
+      lctx.fill();
+
+      // Emissive Outpost Dome: punch full-brightness cutout directly over the dome so it glows through cave darkness!
+      const domeCx = (pad.domeSide === -1 ? pad.leftPx - 23 : pad.rightPx + 3) + 10;
+      const domeCy = pad.y - 4;
+      const gd = lctx.createRadialGradient(domeCx, domeCy, 6, domeCx, domeCy, 32);
+      gd.addColorStop(0, 'rgba(255,255,255,1)');
+      gd.addColorStop(0.55, 'rgba(255,255,255,0.88)');
+      gd.addColorStop(1, 'rgba(255,255,255,0)');
+      lctx.fillStyle = gd;
+      lctx.beginPath();
+      lctx.arc(domeCx, domeCy, 32, 0, Math.PI * 2);
       lctx.fill();
     }
 
@@ -1773,8 +2130,12 @@ export class PixelRenderer {
       this.drawHudText(ctx, zTxt, cx, h - 18, '#00f5ff', 'center', 11);
     }
 
-    // Fragile Cargo Integrity Bar (cleanly at bottom-center when hauling fragile cargo)
-    if (activeMission && activeMission.pickedUp && activeMission.fragile) {
+    // Volatile Dynamite / Fragile Cargo Warning Bar at bottom-center
+    if (activeMission && activeMission.pickedUp && activeMission.explosive) {
+      const cyCargo = camera.freeLook || Math.abs(zoom - 1.0) > 0.04 ? h - 38 : h - 22;
+      const pulseCol = Math.sin(time * 12) > 0 ? '#ff3864' : '#ffcf54';
+      this.drawHudText(ctx, '⚠ VOLATILE DYNAMITE · ZERO IMPACTS', cx, cyCargo - 4, pulseCol, 'center', 10);
+    } else if (activeMission && activeMission.pickedUp && activeMission.fragile) {
       const integ = Math.max(0, Math.min(1, activeMission.integrity / 100));
       const cw = 116;
       const cyCargo = camera.freeLook || Math.abs(zoom - 1.0) > 0.04 ? h - 38 : h - 22;
@@ -1783,28 +2144,68 @@ export class PixelRenderer {
     }
 
     // Glowing Floating Synthwave Waypoint Chevron
-    let targetPad = null;
+    let targetPoint = null;
     let arrowCol = '#00ffaa';
     let arrowLabel = 'BASE';
 
     if (activeMission) {
-      const targetId = activeMission.pickedUp ? activeMission.toPadId : activeMission.fromPadId;
-      targetPad = world.pads.find((p) => p.id === targetId);
-      arrowCol = activeMission.pickedUp ? '#ffcf54' : '#00f5ff';
-      arrowLabel = activeMission.pickedUp ? 'DROP' : 'PICK';
+      if (activeMission.type === 'tentacles') {
+        targetPoint = world.pads.find((p) => p.id === activeMission.toPadId) || world.pads[0];
+        arrowCol = '#ff3864';
+        arrowLabel = 'CLEAR';
+      } else if (activeMission.type === 'invasion') {
+        const pods = (state.alienPods || []).filter((p) => !p.destroyed);
+        if (pods.length > 0) {
+          let best = pods[0];
+          let bestD = Infinity;
+          for (const p of pods) {
+            const d = Math.hypot(p.x - lander.x, p.y - lander.y);
+            if (d < bestD) { bestD = d; best = p; }
+          }
+          targetPoint = best;
+          arrowCol = '#ff3864';
+          arrowLabel = 'POD';
+        }
+      } else if (activeMission.type === 'multi_pickup') {
+        if (!activeMission.pickedUp) {
+          const collected = activeMission.collectedPadIds || [];
+          const remaining = (activeMission.sourcePadIds || [])
+            .filter((id) => !collected.includes(id))
+            .map((id) => world.pads.find((p) => p.id === id))
+            .filter(Boolean);
+          let best = remaining[0] || null;
+          let bestD = Infinity;
+          for (const p of remaining) {
+            const d = Math.hypot(p.x - lander.x, p.y - lander.y);
+            if (d < bestD) { bestD = d; best = p; }
+          }
+          targetPoint = best;
+          arrowCol = '#00f5ff';
+          arrowLabel = 'PICK';
+        } else {
+          targetPoint = world.pads.find((p) => p.id === activeMission.toPadId) || world.pads[0];
+          arrowCol = '#ffcf54';
+          arrowLabel = 'DROP';
+        }
+      } else {
+        const targetId = activeMission.pickedUp ? activeMission.toPadId : activeMission.fromPadId;
+        targetPoint = world.pads.find((p) => p.id === targetId);
+        arrowCol = activeMission.pickedUp ? '#ffcf54' : '#00f5ff';
+        arrowLabel = activeMission.pickedUp ? 'DROP' : 'PICK';
+      }
     } else {
-      targetPad = world.pads[0];
+      targetPoint = world.pads[0];
     }
 
-    if (targetPad) {
-      const tx = (targetPad.x - camX) * worldToCss;
-      const ty = (targetPad.y - 10 - camY) * worldToCss;
+    if (targetPoint) {
+      const tx = (targetPoint.x - camX) * worldToCss;
+      const ty = (targetPoint.y - 10 - camY) * worldToCss;
       const onScreen = tx > 24 && tx < w - 24 && ty > 68 && ty < h - 78;
 
       if (!onScreen) {
-        const dx = targetPad.x - camera.x;
-        const dy = targetPad.y - camera.y;
-        const dist = Math.round(Math.hypot(targetPad.x - lander.x, targetPad.y - lander.y) / 8);
+        const dx = targetPoint.x - camera.x;
+        const dy = targetPoint.y - camera.y;
+        const dist = Math.round(Math.hypot(targetPoint.x - lander.x, targetPoint.y - lander.y) / 8);
         const ang = Math.atan2(dy, dx);
         const marginX = 34;
         const marginTop = 94;
@@ -1849,11 +2250,11 @@ export class PixelRenderer {
         this.drawHudText(ctx, `${arrowLabel} ${dist}M`, ix, iy + (iy > h * 0.5 ? -19 : 20), arrowCol, 'center', 11);
       }
 
-      if (targetPad.isCave && lander.y < 52 * TILE_SIZE) {
+      if (targetPoint.isCave && lander.y < 52 * TILE_SIZE) {
         let nearestShaft = null;
         let bestD = Infinity;
         for (const sh of world.shafts) {
-          const d = Math.abs(sh.x * TILE_SIZE - targetPad.x);
+          const d = Math.abs(sh.x * TILE_SIZE - targetPoint.x);
           if (d < bestD) {
             bestD = d;
             nearestShaft = sh;
