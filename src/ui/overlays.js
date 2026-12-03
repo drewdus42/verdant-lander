@@ -184,7 +184,7 @@ function buildBasePanel(panel, engine, toastFn) {
     <div class="section-head" style="flex: 0 0 auto;">
       <span>BASE — SECTOR ${rs.sector}</span>
       <span>
-        <span style="color: var(--accent-amber)">${rs.credits} CR</span>
+        <span style="color: var(--accent-amber)">${rs.credits} ₵</span>
         &nbsp;·&nbsp;
         <span style="color: var(--accent-cyan)">${rs.crystals} ◆</span>
       </span>
@@ -273,7 +273,7 @@ function buildBasePanel(panel, engine, toastFn) {
           <div class="card-footer">
             <span class="card-tag ${riskClass}">${c.riskTag}</span>
             <span style="color: var(--accent-amber)">
-              +${Math.round(c.reward * rs.payoutMult)} CR${c.type === 'thrill_seeker' ? '+' : ''}${c.crystalReward ? ` <span style="color: var(--accent-cyan)">+${c.crystalReward} ◆</span>` : ''} ${isActive ? '✓' : ''}
+              +${Math.round(c.reward * rs.payoutMult)} ₵${c.type === 'thrill_seeker' ? '+' : ''}${c.crystalReward ? ` <span style="color: var(--accent-cyan)">+${c.crystalReward} ◆</span>` : ''} ${isActive ? '✓' : ''}
             </span>
           </div>
         `;
@@ -370,7 +370,7 @@ function buildBasePanel(panel, engine, toastFn) {
 
       <div class="section-head">
         <span>LANDER WORKSHOP UPGRADES</span>
-        <span style="color: var(--accent-amber)">${rs.credits} CR</span>
+        <span style="color: var(--accent-amber)">${rs.credits} ₵</span>
       </div>
       <div class="grid-cards" id="workshop-grid"></div>
     `;
@@ -393,14 +393,14 @@ function buildBasePanel(panel, engine, toastFn) {
         </div>
         <div class="card-desc">${up.desc}</div>
         <div class="card-footer">
-          <span style="color: ${maxed ? 'var(--accent-green)' : 'var(--accent-amber)'}">${maxed ? 'MAXED' : `${cost} CR`}</span>
+          <span style="color: ${maxed ? 'var(--accent-green)' : 'var(--accent-amber)'}">${maxed ? 'MAXED' : `${cost} ₵`}</span>
           <span style="color: ${canAfford ? 'var(--accent-green)' : 'var(--text-dim)'}">${maxed ? '★' : 'UPGRADE'}</span>
         </div>
       `;
       card.addEventListener('click', () => {
         if (maxed) return;
         if (rs.credits < cost) {
-          toastFn(`NEED ${cost} CR FOR ${up.name}`, true);
+          toastFn(`NEED ${cost} ₵ FOR ${up.name}`, true);
           return;
         }
         rs.credits -= cost;
@@ -523,12 +523,12 @@ function buildCratePanel(panel, engine) {
       <div class="card-desc">
         Cracking this sealed crate immediately binds a <strong>random Monkey's-Paw Perk</strong> to your lander — one powerful boon paired with one limiting curse!
         <br><br>
-        Or keep it sealed and sell it to the Guild for a safe <strong>+50 CR</strong>.
+        Or keep it sealed and sell it to the Guild for a safe <strong>+50 ₵</strong>.
       </div>
     </div>
     <div class="btn-row">
       <button class="px-btn" id="btn-crate-open">OPEN CRATE (RANDOM PERK)</button>
-      <button class="px-btn px-btn-amber" id="btn-crate-sell">SELL SEALED (+50 CR)</button>
+      <button class="px-btn px-btn-amber" id="btn-crate-sell">SELL SEALED (+50 ₵)</button>
     </div>
   `;
 
@@ -554,7 +554,7 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
   panel.innerHTML = `
     <div style="flex: 0 0 auto;">
       <h2 class="panel-title">PAUSED</h2>
-      <div class="panel-subtitle">SECTOR ${engine.runStats.sector} · ${engine.runStats.credits} CR · ${engine.runStats.crystals} ◆</div>
+      <div class="panel-subtitle">SECTOR ${engine.runStats.sector} · ${engine.runStats.credits} ₵ · ${engine.runStats.crystals} ◆</div>
     </div>
 
     <div class="base-tabs" role="tablist">
@@ -744,7 +744,7 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
         <button class="px-btn px-btn-amber" id="dbg-next-sec">NEXT SECTOR (${rs.sector + 1})</button>
         <button class="px-btn px-btn-secondary" id="dbg-draft">PERK DRAFT</button>
         <button class="px-btn px-btn-secondary" id="dbg-refresh-missions">REFRESH 3 MISSIONS</button>
-        <button class="px-btn px-btn-secondary" id="dbg-currency">+500 CR / +20 ◆</button>
+        <button class="px-btn px-btn-secondary" id="dbg-currency">+500 ₵ / +20 ◆</button>
         <button class="px-btn px-btn-secondary" id="dbg-refill">REFILL 100%</button>
       </div>
 
@@ -809,7 +809,7 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
 
   panel.querySelector('#dbg-currency').addEventListener('click', () => {
     engine.debugAddCurrency();
-    toastFn?.('ADDED +500 CR & +20 ◆ CRYSTALS', false);
+    toastFn?.('ADDED +500 ₵ & +20 ◆ CRYSTALS', false);
     refresh();
   });
 

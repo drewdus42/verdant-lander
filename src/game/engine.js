@@ -636,7 +636,7 @@ export class GameEngine {
     this.runStats.credits += 50;
     this.runStats.totalEarned += 50;
     this.audio.playCrystal();
-    this.cb.onToast('SOLD MYSTERY RELIC CRATE FOR +50 CR!', false);
+    this.cb.onToast('SOLD MYSTERY RELIC CRATE FOR +50 ₵!', false);
     this.mode = 'base';
     this.saveRunAutoSave();
     this.cb.onOverlayChange('base');
@@ -1766,7 +1766,7 @@ export class GameEngine {
       this.completeActiveMission(pad, impactSpeed);
     }
 
-    // Mystery Relic Crate delivered to Home Base -> ask player to Open (Random Monkey's-Paw Perk) or Sell (+50 CR)!
+    // Mystery Relic Crate delivered to Home Base -> ask player to Open (Random Monkey's-Paw Perk) or Sell (+50 ₵)!
     if (pad.isBase && this.mysteryCrate && this.mysteryCrate.pickedUp && !this.mysteryCrate.delivered) {
       this.mysteryCrate.delivered = true;
       this.resetCargoBody();
@@ -1842,18 +1842,18 @@ export class GameEngine {
     this.cb.onSaveMeta();
 
     this.audio.playDelivery();
-    this.addPopup(l.x, l.y - 18, `+${payout} CR`, '#ffca4f');
+    this.addPopup(l.x, l.y - 18, `+${payout} ₵`, '#ffca4f');
     let popupOffsetY = 28;
     if (bonusCrystals > 0) {
       this.addPopup(l.x, l.y - popupOffsetY, `+${bonusCrystals} ◆ CRYSTALS!`, '#00f5ff');
       popupOffsetY += 10;
     }
     if (scaledStuntBonus > 0) {
-      this.addPopup(l.x, l.y - popupOffsetY, `STUNT BONUS +${scaledStuntBonus} CR!`, '#ff59a3');
+      this.addPopup(l.x, l.y - popupOffsetY, `STUNT BONUS +${scaledStuntBonus} ₵!`, '#ff59a3');
       popupOffsetY += 10;
     }
     if (scaledSpeedBonus > 0) {
-      this.addPopup(l.x, l.y - popupOffsetY, `SPEED +${scaledSpeedBonus} CR (${flightTime.toFixed(1)}s)`, '#00f5ff');
+      this.addPopup(l.x, l.y - popupOffsetY, `SPEED +${scaledSpeedBonus} ₵ (${flightTime.toFixed(1)}s)`, '#00f5ff');
       popupOffsetY += 10;
     }
     if (softBonus > 0) {
@@ -1862,9 +1862,9 @@ export class GameEngine {
     this.spawnSparkBurst(l.x, l.y - 4, '#5be85e', 16);
 
     const extraMsg = scaledStuntBonus > 0
-      ? ` · STUNTS +${scaledStuntBonus} CR!`
+      ? ` · STUNTS +${scaledStuntBonus} ₵!`
       : scaledSpeedBonus > 0
-        ? ` · SPEED +${scaledSpeedBonus} CR!`
+        ? ` · SPEED +${scaledSpeedBonus} ₵!`
         : '';
     const doneLabel = m.type === 'invasion'
       ? 'INVASION REPELLED!'
@@ -1875,7 +1875,7 @@ export class GameEngine {
       this.cb.onToast(`${doneLabel}${extraMsg} QUOTA MET — RETURN TO BASE TO ASCEND!`, false);
     } else {
       const leftCount = this.runStats.sectorQuota - this.runStats.sectorDeliveries;
-      this.cb.onToast(`${doneLabel}${extraMsg} (+${payout} CR · ${leftCount} FOR QUOTA)`, false);
+      this.cb.onToast(`${doneLabel}${extraMsg} (+${payout} ₵ · ${leftCount} FOR QUOTA)`, false);
     }
     this.saveRunAutoSave();
     this.cb.onHudUpdate(this);
@@ -2126,7 +2126,7 @@ export class GameEngine {
         this.spawnSparkBurst(mc.x, mc.y, '#ffcf54', 16);
         this.spawnSparkBurst(mc.x, mc.y, '#ff2e97', 12);
         this.addPopup(l.x, l.y - 20, 'HEAVY RELIC CRATE!', '#ffcf54');
-        this.cb.onToast('HEAVY RELIC CRATE ATTACHED! HAUL IT BACK TO BASE FOR A PERK OR 50 CR!', false);
+        this.cb.onToast('HEAVY RELIC CRATE ATTACHED! HAUL IT BACK TO BASE FOR A PERK OR 50 ₵!', false);
         this.saveRunAutoSave();
         this.cb.onHudUpdate(this);
       }
@@ -2537,7 +2537,7 @@ export class GameEngine {
       m.flips = (m.flips || 0) + 1;
       m.stuntBonus = (m.stuntBonus || 0) + 4;
       this.audio.playCrystal();
-      this.addPopup(l.x, l.y - 22, `FLIP x${m.flips}! +4 CR`, '#ff59a3');
+      this.addPopup(l.x, l.y - 22, `FLIP x${m.flips}! +4 ₵`, '#ff59a3');
       this.spawnSparkBurst(l.x, l.y, '#ffcf54', 10);
       this.cb.onHudUpdate(this);
     }
@@ -2549,7 +2549,7 @@ export class GameEngine {
       if (this.stuntTracker.hangAcc >= 1.5) {
         this.stuntTracker.hangAcc -= 1.5;
         m.stuntBonus = (m.stuntBonus || 0) + 1;
-        this.addPopup(l.x, l.y - 16, 'ZERO-G HANG! +1 CR', '#00f5ff');
+        this.addPopup(l.x, l.y - 16, 'ZERO-G HANG! +1 ₵', '#00f5ff');
         this.cb.onHudUpdate(this);
       }
     }

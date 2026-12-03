@@ -146,7 +146,7 @@ export function generateSectorContracts(world, sectorNum) {
       reward: payout(12, 16, 5),
       pickedUp: false,
       completed: false,
-      desc: `Fly a thrill-seeker to ${dest.name}. Pull 360° flips (+4 CR) & zero-G hang time for bonus pay!`
+      desc: `Fly a thrill-seeker to ${dest.name}. Pull 360° flips (+4 ₵) & zero-G hang time for bonus pay!`
     });
   }
 

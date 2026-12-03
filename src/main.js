@@ -58,7 +58,7 @@ function updateHud(engine) {
 
   const rs = engine.runStats;
   hudSector.textContent = `SEC ${rs.sector}`;
-  hudCredits.textContent = `${rs.credits} CR`;
+  hudCredits.textContent = `${rs.credits} ₵`;
   hudCrystals.textContent = `${rs.crystals} ◆`;
   hudQuota.textContent = `${rs.sectorDeliveries}/${rs.sectorQuota} DEL`;
 
@@ -82,29 +82,29 @@ function updateHud(engine) {
       if (!m.pickedUp) {
         hudBanner.textContent = `MULTI-PICKUP (${got}/${total}): COLLECT CARGO FROM HIGHLIGHTED PADS${crateSuffix}`;
       } else {
-        hudBanner.textContent = `DELIVER ALL ${total} CRATES TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} CR)${crateSuffix}`;
+        hudBanner.textContent = `DELIVER ALL ${total} CRATES TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} ₵)${crateSuffix}`;
       }
     } else if (m.type === 'thrill_seeker') {
       if (!m.pickedUp) {
         hudBanner.textContent = `PICKUP: ${m.title} @ ${m.fromName}${crateSuffix}`;
       } else {
-        hudBanner.textContent = `THRILL RIDE -> ${m.toName} · FLIPS ${m.flips || 0} · HANG ${(m.hangTime || 0).toFixed(1)}s (+${m.stuntBonus || 0} CR)${crateSuffix}`;
+        hudBanner.textContent = `THRILL RIDE -> ${m.toName} · FLIPS ${m.flips || 0} · HANG ${(m.hangTime || 0).toFixed(1)}s (+${m.stuntBonus || 0} ₵)${crateSuffix}`;
       }
     } else if (m.explosive) {
       if (!m.pickedUp) {
         hudBanner.textContent = `PICKUP DYNAMITE: ${m.title} @ ${m.fromName}${crateSuffix}`;
       } else {
-        hudBanner.textContent = `⚠ DYNAMITE -> ${m.toName} (NO HITS! +${Math.round(m.reward * rs.payoutMult)} CR)${crateSuffix}`;
+        hudBanner.textContent = `⚠ DYNAMITE -> ${m.toName} (NO HITS! +${Math.round(m.reward * rs.payoutMult)} ₵)${crateSuffix}`;
       }
     } else if (!m.pickedUp) {
       hudBanner.textContent = `PICKUP: ${m.title} @ ${m.fromName}${crateSuffix}`;
     } else {
       const timerTxt = m.departedStartPad ? ` · ${(m.flightTime || 0).toFixed(1)}s` : '';
-      hudBanner.textContent = `DELIVER TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} CR${timerTxt})${crateSuffix}`;
+      hudBanner.textContent = `DELIVER TO: ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} ₵${timerTxt})${crateSuffix}`;
     }
   } else if (crateSuffix) {
     hudBanner.classList.remove('hidden');
-    hudBanner.textContent = '★ HEAVY RELIC CRATE ABOARD! RETURN TO BASE TO OPEN OR SELL (50 CR)';
+    hudBanner.textContent = '★ HEAVY RELIC CRATE ABOARD! RETURN TO BASE TO OPEN OR SELL (50 ₵)';
   } else if (rs.sectorDeliveries >= rs.sectorQuota) {
     hudBanner.classList.remove('hidden');
     hudBanner.textContent = 'QUOTA MET! LAND AT BASE TO UPGRADE & ASCEND';

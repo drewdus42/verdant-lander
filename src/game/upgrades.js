@@ -99,7 +99,7 @@ export const CHASSIS_LIST = [
     id: 'valkyrie',
     name: 'MK-6 VALKYRIE RING',
     tag: 'PROTOTYPE',
-    desc: 'Halo-ring prestige courier with high thrust, dual-tier floodlight, crystal radar, and +20% CR pay.',
+    desc: 'Halo-ring prestige courier with high thrust, dual-tier floodlight, crystal radar, and +20% ₵ pay.',
     costCrystals: 320,
     stats: {
       thrust: 176,
@@ -199,9 +199,9 @@ export const PERK_POOL = [
     id: 'blood_contract',
     name: 'BLOOD CONTRACT',
     tag: 'CREDITS',
-    boon: '+55% CR payout on every completed mission',
+    boon: '+55% ₵ payout on every completed mission',
     curse: '+30% hull collision damage',
-    desc: '+55% CR payout on all missions, but +30% hull damage.',
+    desc: '+55% ₵ payout on all missions, but +30% hull damage.',
     apply: (run) => { run.payoutMult *= 1.55; run.damageMult *= 1.3; }
   },
   {
