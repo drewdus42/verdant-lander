@@ -246,6 +246,18 @@ export const PERK_POOL = [
       run.heatShieldMult = (run.heatShieldMult ?? 1.0) * 0.75;
       run.thrustMult *= 0.88;
     }
+  },
+  {
+    id: 'parachute',
+    name: 'DROGUE PARACHUTE',
+    tag: 'LANDING',
+    boon: 'Deployable chute slows descent once per flight (auto-repacks on landing)',
+    curse: '-10% thruster power',
+    desc: 'Deployable chute slows descent once per flight, but -10% thrust.',
+    apply: (run) => {
+      run.perks.parachute = true;
+      run.thrustMult *= 0.90;
+    }
   }
 ];
 

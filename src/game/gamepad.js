@@ -67,6 +67,9 @@ export class GamepadManager {
     if (this.navActive && this.engine.mode !== 'playing') {
       const items = this.getFocusableItems();
       if (items.length > 0) {
+        if (this.engine.mode === 'gameover') {
+          this.lastFocusIndex = 0;
+        }
         const idx = Math.max(0, Math.min(items.length - 1, this.lastFocusIndex));
         this.setFocus(items[idx]);
       }

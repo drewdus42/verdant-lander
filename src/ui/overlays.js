@@ -775,6 +775,7 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
         <button class="px-btn px-btn-amber" id="dbg-next-sec">NEXT SECTOR (${rs.sector + 1})</button>
         <button class="px-btn px-btn-amber" id="dbg-next-sec-10">SECTOR +10 (${rs.sector + 10})</button>
         <button class="px-btn px-btn-secondary" id="dbg-draft">PERK DRAFT</button>
+        <button class="px-btn px-btn-secondary" id="dbg-chute">🪂 GIVE PARACHUTE PERK</button>
         <button class="px-btn px-btn-secondary" id="dbg-refresh-missions">REFRESH 3 MISSIONS</button>
         <button class="px-btn px-btn-secondary" id="dbg-currency">+500 ₵ / +20 ◆</button>
         <button class="px-btn px-btn-secondary" id="dbg-refill">REFILL 100%</button>
@@ -859,6 +860,12 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
   panel.querySelector('#dbg-draft').addEventListener('click', () => {
     engine.audio.playClick();
     engine.startSectorDraft();
+  });
+
+  panel.querySelector('#dbg-chute').addEventListener('click', () => {
+    engine.debugGiveParachute();
+    toastFn?.('DEBUG: DROGUE PARACHUTE PERK GRANTED (PRESS P OR DEPLOY CHUTE)', false);
+    refresh();
   });
 
   panel.querySelector('#dbg-refresh-missions').addEventListener('click', () => {
@@ -973,7 +980,8 @@ function buildGameOverPanel(panel, engine) {
     });
   }
 
-  panel.querySelector('#btn-retry').addEventListener('click', () => {
+  const btnRetry = panel.querySelector('#btn-retry');
+  btnRetry.addEventListener('click', () => {
     engine.audio.playClick();
     engine.startNewRun();
   });
@@ -981,5 +989,9 @@ function buildGameOverPanel(panel, engine) {
   panel.querySelector('#btn-title').addEventListener('click', () => {
     engine.audio.playClick();
     engine.abandonRunToTitle();
+  });
+
+  requestAnimationFrame(() => {
+    (canRevive ? btnRevive : btnRetry)?.focus();
   });
 }

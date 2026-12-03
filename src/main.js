@@ -21,6 +21,7 @@ const hudToast = document.getElementById('hud-toast');
 const btnPause = document.getElementById('btn-pause');
 const btnRefocus = document.getElementById('btn-refocus');
 const btnContracts = document.getElementById('btn-contracts');
+const chuteBtns = Array.from(document.querySelectorAll('.chute-btn'));
 const winchBtns = Array.from(document.querySelectorAll('.winch-btn'));
 const touchControls = document.getElementById('touch-controls');
 const btnThrustLeft = document.getElementById('btn-thrust-left');
@@ -52,6 +53,7 @@ function updateHud(engine) {
 
   if (!playing) {
     hudBanner.classList.add('hidden');
+    chuteBtns.forEach((b) => b.classList.add('hidden'));
     winchBtns.forEach((b) => b.classList.add('hidden'));
     btnThrustLeft.classList.remove('pressed');
     btnThrustRight.classList.remove('pressed');
@@ -67,6 +69,31 @@ function updateHud(engine) {
   const atBase = Boolean(engine.lander.landedPad?.isBase);
   btnContracts.classList.toggle('hidden', !atBase);
   updateCameraButton(engine);
+
+  // Update small Parachute Deploy / Repack buttons above each thruster button
+  const l = engine.lander;
+  const hasChute = Boolean(rs.perks?.parachute);
+  const airborne = !l.crashed && !l.landedPad && !l.landedGround;
+  if (hasChute && airborne) {
+    chuteBtns.forEach((b) => {
+      b.classList.remove('hidden');
+      if (l.chuteOpen) {
+        b.classList.add('repack');
+        b.disabled = false;
+        b.textContent = 'REPACK CHUTE';
+      } else if (l.chuteUsedThisFlight) {
+        b.classList.remove('repack');
+        b.disabled = true;
+        b.textContent = 'CHUTE USED';
+      } else {
+        b.classList.remove('repack');
+        b.disabled = false;
+        b.textContent = 'DEPLOY CHUTE';
+      }
+    });
+  } else {
+    chuteBtns.forEach((b) => b.classList.add('hidden'));
+  }
 
   // Update Attach / Detach Winch buttons above both thruster buttons
   const ws = engine.getWinchState ? engine.getWinchState() : { mode: 'none', obj: null };
@@ -303,6 +330,13 @@ winchBtns.forEach((b) => {
   b.addEventListener('click', (e) => {
     e.stopPropagation();
     engine.toggleWinch();
+  });
+});
+chuteBtns.forEach((b) => {
+  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    engine.toggleParachute();
   });
 });
 

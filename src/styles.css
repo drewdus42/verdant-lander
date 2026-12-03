@@ -620,14 +620,18 @@ html, body {
 }
 
 .touch-col {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(24px, 5dvh, 44px);
   pointer-events: none;
 }
 
 .winch-btn {
+  position: absolute;
+  top: calc(100% + 16px);
+  left: 50%;
+  transform: translateX(-50%);
   min-width: clamp(86px, 22vw, 130px);
   min-height: 68px;
   padding: 14px 12px;
@@ -650,6 +654,42 @@ html, body {
   color: #120426;
   border-color: #fff3b8;
   box-shadow: 0 6px 22px rgba(255, 76, 132, 0.42);
+}
+
+.chute-btn {
+  position: absolute;
+  bottom: calc(100% + 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: clamp(82px, 18vw, 114px);
+  min-height: 64px;
+  padding: 12px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(0, 255, 170, 0.94), rgba(0, 196, 220, 0.94));
+  color: #0b041c;
+  border: 1.5px solid #e6ffff;
+  box-shadow: 0 4px 14px rgba(0, 255, 170, 0.4);
+  pointer-events: auto;
+  white-space: nowrap;
+}
+
+.chute-btn.repack {
+  background: linear-gradient(135deg, rgba(255, 207, 84, 0.96), rgba(255, 120, 64, 0.95));
+  color: #120426;
+  border-color: #fff3b8;
+  box-shadow: 0 4px 14px rgba(255, 170, 64, 0.42);
+}
+
+.chute-btn:disabled {
+  opacity: 0.45;
+  filter: grayscale(0.5);
+  cursor: not-allowed;
 }
 
 .lander-preview-wrap {

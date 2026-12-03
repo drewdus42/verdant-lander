@@ -1512,6 +1512,44 @@ export class PixelRenderer {
   }
 
   drawLander(ctx, lander, time, activeMission) {
+    // Deployed Drogue Parachute Canopy above the lander
+    if (lander.chuteOpen) {
+      const sway = Math.max(-0.28, Math.min(0.28, -lander.vx * 0.004 + Math.sin(time * 3.5) * 0.05));
+      ctx.save();
+      ctx.translate(lander.x, lander.y - 3);
+      ctx.rotate(sway);
+
+      // Shroud lines
+      ctx.strokeStyle = 'rgba(210, 245, 255, 0.78)';
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(-2.5, 0);
+      ctx.lineTo(-12.5, -16);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -17.5);
+      ctx.moveTo(2.5, 0);
+      ctx.lineTo(12.5, -16);
+      ctx.stroke();
+
+      // Synthwave emerald-cyan parachute canopy
+      const canopyG = ctx.createLinearGradient(-13, -25, 13, -15);
+      canopyG.addColorStop(0, '#00f5ff');
+      canopyG.addColorStop(0.5, '#00ffaa');
+      canopyG.addColorStop(1, '#ff2e97');
+      ctx.fillStyle = canopyG;
+      ctx.strokeStyle = '#14082b';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(0, -15.5, 13, Math.PI, 0);
+      ctx.quadraticCurveTo(6.5, -17.5, 0, -15.5);
+      ctx.quadraticCurveTo(-6.5, -17.5, -13, -15.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.translate(lander.x, lander.y);
     ctx.rotate(lander.angle);

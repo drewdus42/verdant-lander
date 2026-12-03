@@ -6,6 +6,7 @@ import { generateSectorContracts } from './missions.js';
 import {
   CHASSIS_LIST,
   WORKSHOP_UPGRADES,
+  PERK_POOL,
   createInitialRunStats,
   rollPerkChoices,
   loadAutoSave,
@@ -116,6 +117,8 @@ export class GameEngine {
       hurtTimer: 0,
       healLock: 0,
       empTimer: 0,
+      chuteOpen: false,
+      chuteUsedThisFlight: false,
       crashed: false
     };
   }
@@ -1008,18 +1011,29 @@ export class GameEngine {
       this.syncLanderStats(true, this.runStats.healNow || 0);
       this.runStats.healNow = 0;
     }
-    const nextSec = this.runStats.sector + 1;
-    this.loadSector(nextSec, false);
-    if (nextSec > this.meta.bestSector) {
-      this.meta.bestSector = nextSec;
-      this.cb.onSaveMeta();
+    const quotaMet = this.runStats.sectorDeliveries >= this.runStats.sectorQuota;
+    if (quotaMet) {
+      const nextSec = this.runStats.sector + 1;
+      this.loadSector(nextSec, false);
+      if (nextSec > this.meta.bestSector) {
+        this.meta.bestSector = nextSec;
+        this.cb.onSaveMeta();
+      }
+      this.mode = 'playing';
+      this.resetCargoBody();
+      this.saveRunAutoSave();
+      this.cb.onHudUpdate(this);
+      this.cb.onOverlayChange(null);
+      this.cb.onToast(`SECTOR ${nextSec} — VISIT BASE FOR MISSIONS!`, false);
+    } else {
+      this.mode = 'playing';
+      this.saveRunAutoSave();
+      this.cb.onHudUpdate(this);
+      this.cb.onOverlayChange(null);
+      if (perk) {
+        this.cb.onToast(`PERK INSTALLED: ${perk.name}`, false);
+      }
     }
-    this.mode = 'playing';
-    this.resetCargoBody();
-    this.saveRunAutoSave();
-    this.cb.onHudUpdate(this);
-    this.cb.onOverlayChange(null);
-    this.cb.onToast(`SECTOR ${nextSec} — VISIT BASE FOR MISSIONS!`, false);
   }
 
   openBaseHangar() {
@@ -1168,6 +1182,43 @@ export class GameEngine {
     this.cb.onHudUpdate(this);
   }
 
+  debugGiveParachute() {
+    if (!this.runStats.perks.parachute) {
+      const p = PERK_POOL.find((x) => x.id === 'parachute');
+      if (p) {
+        p.apply(this.runStats);
+        this.runStats.perkList.push(p.id);
+        this.syncLanderStats(false, 0);
+      }
+    }
+    this.lander.chuteOpen = false;
+    this.lander.chuteUsedThisFlight = false;
+    this.audio.playUpgrade();
+    this.saveRunAutoSave();
+    this.cb.onHudUpdate(this);
+  }
+
+  toggleParachute() {
+    const l = this.lander;
+    if (this.mode !== 'playing' || l.crashed || !this.runStats.perks.parachute) return;
+    if (l.landedPad || l.landedGround) return;
+
+    if (l.chuteOpen) {
+      // Repack mid-air; cannot redeploy until after landing!
+      l.chuteOpen = false;
+      this.audio.playClick();
+      this.addPopup(l.x, l.y - 18, 'CHUTE REPACKED', '#ffcf54');
+      this.cb.onHudUpdate(this);
+    } else if (!l.chuteUsedThisFlight) {
+      l.chuteOpen = true;
+      l.chuteUsedThisFlight = true;
+      this.audio.playPickup();
+      this.spawnSparkBurst(l.x, l.y - 10, '#00ffaa', 10);
+      this.addPopup(l.x, l.y - 18, 'CHUTE DEPLOYED!', '#00ffaa');
+      this.cb.onHudUpdate(this);
+    }
+  }
+
   debugRefreshMissions() {
     const prevIds = new Set(this.offeredContractIds || []);
     const open = this.contracts.filter((c) => !c.completed);
@@ -1313,6 +1364,12 @@ export class GameEngine {
       }
       return;
     }
+    if (code === 'KeyP') {
+      if (this.mode === 'playing') {
+        this.toggleParachute();
+      }
+      return;
+    }
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space', 'KeyA', 'KeyD', 'KeyW'].includes(code)) {
       this.audio.unlock();
       if (this.mode === 'playing' && this.camera.freeLook) {
@@ -1429,9 +1486,10 @@ export class GameEngine {
     this.updateRandomEvents(dt);
     this.updateThrillSeeker(dt);
 
-    // Trigger HUD update immediately whenever Attach/Detach winch availability changes!
+    // Trigger HUD update immediately whenever Attach/Detach winch or airborne Parachute availability changes!
     const ws = this.getWinchState();
-    const wKey = `${ws.mode}:${ws.obj ? ws.obj.id : ''}`;
+    const chuteKey = `${Boolean(this.runStats.perks?.parachute)}:${Boolean(this.lander.landedPad || this.lander.landedGround)}:${this.lander.chuteOpen}:${this.lander.chuteUsedThisFlight}`;
+    const wKey = `${ws.mode}:${ws.obj ? ws.obj.id : ''}|${chuteKey}`;
     if (wKey !== this._lastWinchKey) {
       this._lastWinchKey = wKey;
       this.cb.onHudUpdate(this);
@@ -1749,8 +1807,9 @@ export class GameEngine {
       l.vx += (this.world.surfaceWind / totalMass) * 0.42 * atmoFactor * dt;
     }
 
-    // Fluid drag: mild atmospheric drag in air, heavy viscous friction underwater!
+    // Fluid drag: mild atmospheric drag in air, heavy viscous friction underwater, strong drag when parachute open!
     if (submerged) {
+      if (l.chuteOpen) l.chuteOpen = false;
       l.vx *= Math.pow(0.08, dt);
       l.vy *= Math.pow(0.14, dt);
       l.angVel *= Math.pow(0.28, dt);
@@ -1770,6 +1829,16 @@ export class GameEngine {
       const drag = Math.pow(0.76, dt);
       l.vx *= drag;
       l.vy *= Math.pow(0.92, dt);
+
+      // Deployed drogue parachute: slows descent & horizontal drift and gently uprights the lander
+      if (l.chuteOpen && !l.landedPad && !l.landedGround && !this.isZeroGravity()) {
+        l.vx *= Math.pow(0.32, dt);
+        if (l.vy > 22) {
+          l.vy += (26 - l.vy) * Math.min(1, 3.8 * dt);
+        }
+        l.angle += (0 - l.angle) * Math.min(1, 3.2 * dt);
+        l.angVel *= Math.pow(0.15, dt);
+      }
     }
 
     // Speed clamp
@@ -1965,6 +2034,10 @@ export class GameEngine {
         l.angle = 0;
         l.angVel = 0;
         l.landedGround = true;
+        if (l.chuteOpen || l.chuteUsedThisFlight) {
+          l.chuteOpen = false;
+          l.chuteUsedThisFlight = false;
+        }
         this.audio.playLanding();
         this.spawnLandingDust(l.x, groundY);
         this.saveRunAutoSave();
@@ -2008,6 +2081,10 @@ export class GameEngine {
     l.angle = 0;
     l.angVel = 0;
     l.landedPad = pad;
+    if (l.chuteOpen || l.chuteUsedThisFlight) {
+      l.chuteOpen = false;
+      l.chuteUsedThisFlight = false;
+    }
 
     this.audio.playLanding();
     this.spawnLandingDust(l.x, pad.y);
