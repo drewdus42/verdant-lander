@@ -189,47 +189,47 @@ export class PixelRenderer {
       rowRuns[ty] = runs;
     }
 
-    // 1b. Bake wavy sedimentary striations into every rock run. Each run is split into
-    // constant-band spans once here, so per-frame drawing stays a handful of plain rects.
-    const STRATE_BAND_H = 5 * S;
-    const STRATE_FREQ = 0.019;
-    const STRATE_PHASE = ((world.seed ?? 1) % 977) * 0.041;
-    const strateWave = (wx) =>
-      Math.sin(wx * STRATE_FREQ + STRATE_PHASE) * 7.4 +
-      Math.sin(wx * STRATE_FREQ * 2.63 + STRATE_PHASE * 1.7) * 3.1;
-    const strateShade = (wx, wy) => Math.floor((wy + strateWave(wx)) / STRATE_BAND_H);
-    const isStriatedRock = (t) => t === TILE.SURFACE_ROCK || t === TILE.CAVE_ROCK;
-
-    for (let ty = 0; ty < rows; ty++) {
-      const runs = rowRuns[ty];
-      const yMid = ty * S + S * 0.5;
-      for (let i = 0; i < runs.length; i++) {
-        const r = runs[i];
-        if (!isStriatedRock(r.type)) continue;
-        if (r.x1 - r.x0 < 2) continue;
-        const spans = [];
-        let curX = r.x0;
-        let curK = strateShade(curX, yMid);
-        const step = 5;
-        for (let x = r.x0 + step; x < r.x1; x += step) {
-          const k = strateShade(x, yMid);
-          if (k === curK) continue;
-          // Bisect the band crossing so the layer edge reads as a smooth wave, not a staircase
-          let lo = x - step;
-          let hi = x;
-          for (let it = 0; it < 5; it++) {
-            const mid = (lo + hi) * 0.5;
-            if (strateShade(mid, yMid) === curK) lo = mid;
-            else hi = mid;
+    // 1b. Collect contiguous beach regions with stepped tops and smoothed bottom bed curves
+    const beachRegions = [];
+    let curBeach = null;
+    for (let tx = 0; tx <= cols; tx++) {
+      let topTy = -1;
+      let botTy = -1;
+      if (tx < cols) {
+        for (let ty = 0; ty < rows; ty++) {
+          if (getTile(tx, ty) === TILE.BEACH) {
+            if (topTy < 0) topTy = ty;
+            botTy = ty;
           }
-          spans.push({ x0: curX, x1: hi, k: curK });
-          curX = hi;
-          curK = strateShade(curX, yMid);
         }
-        spans.push({ x0: curX, x1: r.x1, k: curK });
-        r.strateSpans = spans;
+      }
+      if (topTy >= 0) {
+        if (!curBeach) curBeach = { x0: tx * S, cols: [] };
+        curBeach.cols.push({ x0: tx * S, x1: (tx + 1) * S, topY: topTy * S, botY: (botTy + 1) * S });
+      } else if (curBeach) {
+        beachRegions.push(curBeach);
+        curBeach = null;
       }
     }
+    for (const reg of beachRegions) {
+      let bots = reg.cols.map((c) => c.botY);
+      for (let pass = 0; pass < 3; pass++) {
+        bots = bots.map((v, idx) => {
+          const prev = idx > 0 ? bots[idx - 1] : v;
+          const next = idx < bots.length - 1 ? bots[idx + 1] : v;
+          return prev * 0.25 + v * 0.5 + next * 0.25;
+        });
+      }
+      reg.cols.forEach((c, idx) => {
+        c.smoothBotY = bots[idx];
+      });
+      reg.x1 = reg.cols[reg.cols.length - 1].x1;
+    }
+
+    // Smooth wavy sedimentary strata parameters (rendered as continuous vector curves clipped to rock)
+    const STRATE_BAND_H = 18;
+    const STRATE_FREQ = 0.015;
+    const STRATE_PHASE = ((world.seed ?? 1) % 977) * 0.041;
 
     // Depth-graded striation tints: bands fade toward violet near the surface and deepen to
     // near-black sediment as the rock goes down, so caves read darker than cliff tops.
@@ -263,16 +263,14 @@ export class PixelRenderer {
     }
 
     // 3. Cache world-space terrain gradients ONCE per sector (zero per-frame gradient allocations!)
-    const surfGrad = ctx.createLinearGradient(0, 20 * S, 0, 68 * S);
-    surfGrad.addColorStop(0, '#3b1763');
-    surfGrad.addColorStop(0.42, '#240d45');
-    surfGrad.addColorStop(0.85, '#15072b');
-    surfGrad.addColorStop(1, '#0b041c');
-
-    const caveGrad = ctx.createLinearGradient(0, 52 * S, 0, rows * S);
-    caveGrad.addColorStop(0, '#160930');
-    caveGrad.addColorStop(0.5, '#0f0524');
-    caveGrad.addColorStop(1, '#070214');
+    const rockGrad = ctx.createLinearGradient(0, 20 * S, 0, rows * S);
+    rockGrad.addColorStop(0, '#3b1763');
+    rockGrad.addColorStop(0.24, '#240d45');
+    rockGrad.addColorStop(0.46, '#15072b');
+    rockGrad.addColorStop(0.72, '#0f0524');
+    rockGrad.addColorStop(1, '#070214');
+    const surfGrad = rockGrad;
+    const caveGrad = rockGrad;
 
     const floorGrad = ctx.createLinearGradient(0, 60 * S, 0, rows * S);
     floorGrad.addColorStop(0, '#36135c');
@@ -285,6 +283,7 @@ export class PixelRenderer {
 
     this.terrainCache = {
       rowRuns,
+      beachRegions,
       turfCaps,
       beachCaps,
       beachSubCaps,
@@ -299,6 +298,9 @@ export class PixelRenderer {
       strateDarkTints,
       strateSeamTints,
       strateSteps: STRATE_STEPS,
+      strateBandH: STRATE_BAND_H,
+      strateFreq: STRATE_FREQ,
+      stratePhase: STRATE_PHASE,
       surfGrad,
       caveGrad,
       floorGrad,
@@ -316,6 +318,7 @@ export class PixelRenderer {
     const {
       rows,
       rowRuns,
+      beachRegions,
       turfCaps,
       beachCaps,
       beachSubCaps,
@@ -328,8 +331,10 @@ export class PixelRenderer {
       vertGridSegs,
       strateLightTints,
       strateDarkTints,
-      strateSeamTints,
       strateSteps,
+      strateBandH,
+      strateFreq,
+      stratePhase,
       surfGrad,
       caveGrad,
       floorGrad,
@@ -343,7 +348,8 @@ export class PixelRenderer {
     const minY = camY - 18;
     const maxY = camY + viewH + 18;
 
-    // 1. Solid rock horizontal runs (cached gradients, zero Path2D clipping!)
+    // 1. Solid rock horizontal runs (cached gradients) + build clip mask for smooth wavy strata
+    const rockClipRects = [];
     for (let ty = minTy; ty <= maxTy; ty++) {
       const runs = rowRuns[ty];
       const py = ty * S;
@@ -355,71 +361,93 @@ export class PixelRenderer {
         const rw = ex - sx;
         if (rw <= 0) continue;
 
-        if (r.type === TILE.SURFACE_ROCK) ctx.fillStyle = surfGrad;
-        else if (r.type === TILE.BEACH) ctx.fillStyle = beachGrad;
-        else if (r.type === TILE.CAVE_FLOOR) ctx.fillStyle = floorGrad;
+        if (r.type === TILE.CAVE_FLOOR) ctx.fillStyle = floorGrad;
         else if (r.type === TILE.CAVE_CRYSTAL) ctx.fillStyle = '#5c1aa8';
-        else ctx.fillStyle = caveGrad;
+        else ctx.fillStyle = surfGrad;
 
         ctx.fillRect(sx - 0.15, py - 0.15, rw + 0.3, S + 0.3);
 
-        // Wavy sedimentary striations (baked band spans) give every rock face layered strata,
-        // graded darker the deeper the row sits in the rock column.
-        const spans = r.strateSpans;
-        if (spans) {
-          const depthRaw = Math.min(1, Math.max(0, (ty - 42) / Math.max(1, rows - 52)));
-          const depthT = Math.pow(depthRaw, 0.62);
-          const di = Math.min(strateSteps - 1, Math.round(depthT * (strateSteps - 1)));
-          const lightTint = strateLightTints[di];
-          const darkTint = strateDarkTints[di];
-          const seamTint = strateSeamTints[di];
-          for (let k = 0; k < spans.length; k++) {
-            const sp = spans[k];
-            const mod = ((sp.k % 3) + 3) % 3;
-            if (mod === 0) continue;
-            const ssx = Math.max(minX, sp.x0);
-            const sex = Math.min(maxX, sp.x1);
-            if (sex <= ssx) continue;
-            ctx.fillStyle = mod === 1 ? lightTint : darkTint;
-            ctx.fillRect(ssx, py, sex - ssx, S + 0.3);
-            // Thin seam line at each layer boundary for that crisp sediment edge
-            if (sp.x0 > minX - 1 && sp.x0 < maxX + 1) {
-              ctx.fillStyle = seamTint;
-              ctx.fillRect(sp.x0 - 0.4, py, 0.9, S + 0.3);
-            }
-          }
+        if (r.type === TILE.SURFACE_ROCK || r.type === TILE.CAVE_ROCK || r.type === TILE.BEACH) {
+          rockClipRects.push(sx - 0.15, py - 0.15, rw + 0.3, S + 0.3);
         }
       }
     }
 
-    // 2. Etched Synthwave Rock Grid — 2 single batched strokes (ZERO Path2D clip overhead!)
-    ctx.strokeStyle = 'rgba(255, 46, 151, 0.095)';
-    ctx.lineWidth = 0.55;
-    ctx.beginPath();
-    for (let ty = Math.max(24, minTy); ty <= maxTy; ty++) {
-      if (ty % 2 !== 0) continue;
-      const runs = rowRuns[ty];
-      const py = ty * S;
-      for (let i = 0; i < runs.length; i++) {
-        const r = runs[i];
-        if (r.type === TILE.BEACH || r.x1 < minX || r.x0 > maxX) continue;
-        ctx.moveTo(Math.max(minX, r.x0), py);
-        ctx.lineTo(Math.min(maxX, r.x1), py);
+    // 1b. Smooth flowing sedimentary strata curves (World of Goo style), clipped to visible rock!
+    if (rockClipRects.length > 0 && strateBandH) {
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i < rockClipRects.length; i += 4) {
+        ctx.rect(rockClipRects[i], rockClipRects[i + 1], rockClipRects[i + 2], rockClipRects[i + 3]);
+      }
+      ctx.clip();
+
+      const waveY = (wx) =>
+        Math.sin(wx * strateFreq + stratePhase) * 6.5 +
+        Math.sin(wx * strateFreq * 2.4 + stratePhase * 1.7) * 2.6;
+      const stepX = Math.max(10, Math.min(24, (maxX - minX) / 48));
+      const xs = [];
+      for (let x = minX; x < maxX; x += stepX) xs.push(x);
+      xs.push(maxX);
+      const waves = xs.map((x) => waveY(x));
+
+      const kMin = Math.floor((minY - 14) / strateBandH);
+      const kMax = Math.ceil((maxY + 14) / strateBandH);
+      for (let k = kMin; k <= kMax; k++) {
+        const mod = ((k % 3) + 3) % 3;
+        if (mod === 0) continue;
+        const y0 = k * strateBandH;
+        const y1 = (k + 1) * strateBandH;
+        const depthRaw = Math.min(1, Math.max(0, (y0 / S - 42) / Math.max(1, rows - 52)));
+        const di = Math.min(strateSteps - 1, Math.round(Math.pow(depthRaw, 0.62) * (strateSteps - 1)));
+        ctx.fillStyle = mod === 1 ? strateLightTints[di] : strateDarkTints[di];
+        ctx.beginPath();
+        ctx.moveTo(xs[0], y0 - waves[0]);
+        for (let j = 1; j < xs.length; j++) {
+          ctx.lineTo(xs[j], y0 - waves[j]);
+        }
+        for (let j = xs.length - 1; j >= 0; j--) {
+          ctx.lineTo(xs[j], y1 - waves[j]);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 1c. Beach sand with stepped top and smooth curved bottom bed
+    if (beachRegions && beachRegions.length > 0) {
+      ctx.fillStyle = beachGrad;
+      for (const reg of beachRegions) {
+        if (reg.x1 < minX || reg.x0 > maxX) continue;
+        const colsList = reg.cols;
+        if (!colsList.length) continue;
+        ctx.beginPath();
+        ctx.moveTo(colsList[0].x0, colsList[0].topY);
+        for (let i = 0; i < colsList.length; i++) {
+          const c = colsList[i];
+          ctx.lineTo(c.x0, c.topY);
+          ctx.lineTo(c.x1, c.topY);
+        }
+        const last = colsList[colsList.length - 1];
+        ctx.lineTo(last.x1, last.smoothBotY);
+        for (let i = colsList.length - 1; i >= 1; i--) {
+          const cur = colsList[i];
+          const prev = colsList[i - 1];
+          const midX = (cur.x0 + cur.x1) * 0.5;
+          const prevMidX = (prev.x0 + prev.x1) * 0.5;
+          const cpX = cur.x0;
+          const cpY = (cur.smoothBotY + prev.smoothBotY) * 0.5;
+          if (i === colsList.length - 1) ctx.lineTo(midX, cur.smoothBotY);
+          ctx.quadraticCurveTo(cpX, cpY, prevMidX, prev.smoothBotY);
+        }
+        ctx.lineTo(colsList[0].x0, colsList[0].smoothBotY);
+        ctx.closePath();
+        ctx.fill();
       }
     }
-    ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(0, 245, 255, 0.06)';
-    ctx.beginPath();
-    for (let i = 0; i < vertGridSegs.length; i++) {
-      const seg = vertGridSegs[i];
-      if (seg.x < minX || seg.x > maxX || seg.y1 < minY || seg.y0 > maxY) continue;
-      ctx.moveTo(seg.x, Math.max(minY, seg.y0));
-      ctx.lineTo(seg.x, Math.min(maxY, seg.y1));
-    }
-    ctx.stroke();
-
-    // 3. Batched Vertical Edge Rim Highlights
+    // 2. Batched Vertical Edge Rim Highlights
     ctx.fillStyle = 'rgba(255, 66, 179, 0.68)';
     for (let i = 0; i < wallLeftSurf.length; i++) {
       const e = wallLeftSurf[i];
@@ -551,10 +579,18 @@ export class PixelRenderer {
 
     // Infinite Shimmering Synthwave Ocean & Algorithmic Ponds (deep water base pass)
     this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, false);
+    if (world.oceanEasterEgg) {
+      this.drawOceanEasterEgg(ctx, world, world.oceanEasterEgg, camX, camY, viewW, viewH, time);
+    }
     this.drawPonds(ctx, world, camX, camY, viewW, viewH, time, false);
 
-    // Crystal outcrop bloom & squirming pad tentacles sit under terrain/pads so rock & deck mask their roots
+    // Crystal outcrop bloom, half-buried Statue of Liberty & squirming pad tentacles sit under terrain
     this.drawPropGlows(ctx, world, camX, camY, viewW, viewH, time);
+    for (const p of world.props) {
+      if (p.type !== 'statue_liberty') continue;
+      if (p.x < camX - 48 || p.x > camX + viewW + 48 || p.y < camY - 48 || p.y > camY + viewH + 48) continue;
+      this.sprites.drawProp(ctx, p, time);
+    }
     if (state.padTentacles && state.padTentacles.length > 0) {
       this.drawPadTentacles(ctx, state.padTentacles, time);
     }
@@ -726,6 +762,11 @@ export class PixelRenderer {
           ctx.fillRect(sunX - sunR - 2, sy, sunR * 2 + 4, sh);
         });
         ctx.restore();
+      }
+
+      // 3b. Background Sky Easter Egg gliding behind the cloud layer!
+      if (world?.skyEasterEgg) {
+        this.drawSkyEasterEgg(ctx, w, h, camX, camY, time, world.skyEasterEgg);
       }
 
       // 4. Neon-Rimmed Sunset Clouds (pushed cleanly downward below you as you climb!)
@@ -901,6 +942,105 @@ export class PixelRenderer {
     ctx.restore();
   }
 
+  drawOceanLife(ctx, world, leftX, rightX, leftShoreX, rightShoreX, leftOuterY, rightOuterY, seaY, time) {
+    const seed = world.seed || 1;
+    const hash = (n) => {
+      const s = Math.sin(n * 12.9898 + seed * 0.137) * 43758.5453;
+      return s - Math.floor(s);
+    };
+    const getBedY = (wx) => {
+      if (wx < 0) return leftOuterY;
+      if (wx >= world.widthPx) return rightOuterY;
+      const tx = Math.max(0, Math.min(world.cols - 1, Math.floor(wx / TILE_SIZE)));
+      return (world.surfaceY[tx] || 63) * TILE_SIZE;
+    };
+
+    const drawSpanLife = (xStart, xEnd) => {
+      if (xEnd <= xStart) return;
+
+      // 1. Seaweed & Coral rooted along the seabed
+      const step = 18;
+      const firstSlot = Math.floor(xStart / step) * step;
+      for (let wx = firstSlot; wx <= xEnd; wx += step) {
+        const h = hash(wx * 0.37);
+        const cx = wx + (hash(wx * 0.91) - 0.5) * 10;
+        const bedY = getBedY(cx);
+        if (bedY <= seaY + 7) continue;
+
+        if (h < 0.36) {
+          // Swaying synth-emerald seaweed blades
+          const blades = h < 0.18 ? 3 : 2;
+          for (let b = 0; b < blades; b++) {
+            const bx = cx + (b - (blades - 1) * 0.5) * 2.6;
+            const bh = 10 + hash(wx + b * 7) * Math.min(16, bedY - seaY - 5);
+            const sway = Math.sin(time * 2.1 + bx * 0.12 + b) * 3.2;
+            ctx.strokeStyle = b % 2 === 0 ? '#00d9a6' : '#0b9e8a';
+            ctx.lineWidth = 1.5;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(bx, bedY + 0.5);
+            ctx.quadraticCurveTo(bx + sway * 0.4, bedY - bh * 0.55, bx + sway, bedY - bh);
+            ctx.stroke();
+          }
+        } else if (h < 0.66) {
+          // Neon coral clusters (branching staghorn or glowing tubes)
+          const coralCols = ['#ff42b3', '#ff7a59', '#00f5ff', '#b45cff'];
+          const col = coralCols[Math.floor(hash(wx * 1.7) * coralCols.length)];
+          const ch = 6 + hash(wx * 2.3) * 7;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.6;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(cx, bedY + 0.5);
+          ctx.lineTo(cx, bedY - ch);
+          ctx.moveTo(cx, bedY - ch * 0.45);
+          ctx.lineTo(cx - 3.2, bedY - ch * 0.85);
+          ctx.moveTo(cx, bedY - ch * 0.6);
+          ctx.lineTo(cx + 3.4, bedY - ch * 0.95);
+          ctx.stroke();
+        }
+      }
+
+      // 2. Swimming fish & tiny schools
+      const fStep = 48;
+      const firstFish = Math.floor(xStart / fStep) * fStep;
+      const fishCols = ['#ffcf54', '#00f5ff', '#ff59a3', '#7dffdf'];
+      for (let wx = firstFish; wx <= xEnd; wx += fStep) {
+        const fh = hash(wx * 0.53 + 99);
+        if (fh > 0.72) continue;
+        const bedY = getBedY(wx);
+        if (bedY <= seaY + 14) continue;
+
+        const speed = 0.35 + fh * 0.45;
+        const phase = fh * 25;
+        const fx = wx + Math.sin(time * speed + phase) * 20;
+        const fBed = getBedY(fx);
+        if (fBed <= seaY + 12) continue;
+        const dir = Math.cos(time * speed + phase) >= 0 ? 1 : -1;
+        const fy = seaY + 8 + hash(wx * 1.3) * (fBed - seaY - 13) + Math.sin(time * 2.4 + phase) * 1.6;
+        const col = fishCols[Math.floor(hash(wx * 2.9) * fishCols.length)];
+
+        ctx.save();
+        ctx.translate(fx, fy);
+        ctx.scale(dir, 1);
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 2.8, 1.3, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(-2.4, 0);
+        ctx.lineTo(-4.4, -1.4);
+        ctx.lineTo(-4.4, 1.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    };
+
+    drawSpanLife(leftX, Math.min(rightX, leftShoreX));
+    drawSpanLife(Math.max(leftX, rightShoreX), rightX);
+  }
+
   drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, isSurfaceGlaze) {
     const seaY = world.seaLevelPx;
     if (seaY > camY + viewH + 40) return;
@@ -979,6 +1119,8 @@ export class PixelRenderer {
 
       if (leftX < 0) drawOuterSeabed(leftX, Math.min(1, rightX), leftOuterY);
       if (rightX > world.widthPx) drawOuterSeabed(Math.max(world.widthPx - 1, leftX), rightX, rightOuterY);
+
+      this.drawOceanLife(ctx, world, leftX, rightX, leftShoreX, rightShoreX, leftOuterY, rightOuterY, seaY, time);
     } else {
       // Translucent shimmering water glaze & waves clipped STRICTLY along the exact stepped seabed contour (zero gaps or diagonal lines!)
       const drawCoastalSurface = (isLeft) => {
@@ -1343,9 +1485,384 @@ export class PixelRenderer {
     ctx.restore();
   }
 
+  drawSkyEasterEgg(ctx, w, h, camX, camY, time, egg) {
+    const span = w + 260;
+    const drift = egg.startX + time * (egg.speed * 1.35) - camX * 0.05;
+    const x = (((drift % span) + span) % span) - 130;
+    const y = h * (egg.yFrac || 0.24) - (camY - 270) * 0.14 + Math.sin(time * 0.45) * 4;
+    if (y > h + 40 || y < -40) return;
+
+    const s = Math.max(1.1, Math.min(w, h) * 0.0022) * (egg.scale || 1);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale((egg.dir < 0 ? -1 : 1) * s, s);
+    ctx.globalAlpha = 0.8;
+
+    if (egg.type === 'enterprise') {
+      ctx.strokeStyle = '#8b9bb8';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-6, 1.5);
+      ctx.lineTo(-10, -4.5);
+      ctx.stroke();
+
+      ctx.fillStyle = '#c9d6ea';
+      ctx.beginPath();
+      ctx.roundRect(-21, -6.5, 17, 2.8, 1.4);
+      ctx.fill();
+      ctx.fillStyle = '#00f5ff';
+      ctx.fillRect(-19, -5.6, 11, 1.0);
+      ctx.fillStyle = '#ff4d6d';
+      ctx.beginPath();
+      ctx.arc(-4.2, -5.1, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#b4c2d8';
+      ctx.beginPath();
+      ctx.roundRect(-12, 1.2, 14, 3.2, 1.2);
+      ctx.fill();
+      ctx.fillStyle = '#ffcf54';
+      ctx.beginPath();
+      ctx.arc(2.0, 2.8, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#9aaac4';
+      ctx.beginPath();
+      ctx.moveTo(-2, 1.4);
+      ctx.lineTo(3, -2.5);
+      ctx.lineTo(6.5, -2.5);
+      ctx.lineTo(1.5, 1.4);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#dce6f5';
+      ctx.beginPath();
+      ctx.ellipse(8.5, -2.6, 11.5, 2.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#eef4ff';
+      ctx.beginPath();
+      ctx.ellipse(8.5, -4.4, 3.6, 1.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (Math.sin(time * 4.5) > 0.65) {
+        ctx.fillStyle = '#00f5ff';
+        ctx.beginPath();
+        ctx.arc(19.5, -2.6, 0.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (egg.type === 'millennium_falcon') {
+      // Glowing cyan sublight engine strip at rear
+      ctx.fillStyle = '#00f5ff';
+      ctx.fillRect(-13.5, -1.3, 3.2, 2.6);
+      // Saucer disc
+      ctx.fillStyle = '#bcc6d6';
+      ctx.beginPath();
+      ctx.ellipse(-2, 0, 11.5, 4.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Forward mandibles
+      ctx.fillStyle = '#aeb9ca';
+      ctx.beginPath();
+      ctx.moveTo(6, -3.2);
+      ctx.lineTo(15, -1.7);
+      ctx.lineTo(15, -0.5);
+      ctx.lineTo(7, -0.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(6, 3.2);
+      ctx.lineTo(15, 1.7);
+      ctx.lineTo(15, 0.5);
+      ctx.lineTo(7, 0.6);
+      ctx.closePath();
+      ctx.fill();
+      // Side cockpit pod & radar dish
+      ctx.fillStyle = '#cfd9e8';
+      ctx.beginPath();
+      ctx.roundRect(1, 3.2, 7.5, 2.0, 0.9);
+      ctx.fill();
+      ctx.fillStyle = '#7e8da6';
+      ctx.beginPath();
+      ctx.arc(-2, -3.6, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (egg.type === 'star_destroyer') {
+      // Wedge hull
+      ctx.fillStyle = '#9aa8be';
+      ctx.beginPath();
+      ctx.moveTo(19, 1.5);
+      ctx.lineTo(-17, -4.5);
+      ctx.lineTo(-17, 4.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#bcc8dc';
+      ctx.beginPath();
+      ctx.moveTo(19, 1.5);
+      ctx.lineTo(-17, -4.5);
+      ctx.lineTo(-15, 0.5);
+      ctx.closePath();
+      ctx.fill();
+      // Command bridge tower
+      ctx.fillStyle = '#7e8ca3';
+      ctx.fillRect(-14, -8.2, 4.5, 4.0);
+      ctx.fillRect(-15.5, -9.8, 7.5, 1.8);
+      // 3 blue ion engines
+      ctx.fillStyle = '#48d9ff';
+      for (const ey of [-2.4, 0, 2.4]) {
+        ctx.beginPath();
+        ctx.arc(-17.4, ey, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (egg.type === 'tardis') {
+      ctx.rotate(Math.sin(time * 1.4) * 0.16);
+      const spin = Math.abs(Math.cos(time * 1.8));
+      const bw = Math.max(3.5, 10 * spin);
+      ctx.fillStyle = '#14448c';
+      ctx.fillRect(-bw * 0.5, -9, bw, 18);
+      ctx.fillStyle = '#1e5cb8';
+      ctx.fillRect(-bw * 0.56, -10.5, bw * 1.12, 1.8);
+      ctx.fillRect(-bw * 0.56, 8.2, bw * 1.12, 1.8);
+      // White window panes
+      ctx.fillStyle = '#eef7ff';
+      ctx.fillRect(-bw * 0.36, -6.5, bw * 0.3, 3.2);
+      ctx.fillRect(bw * 0.06, -6.5, bw * 0.3, 3.2);
+      // Pulsing roof lamp
+      const lamp = 0.55 + 0.45 * Math.sin(time * 5.2);
+      ctx.fillStyle = `rgba(185, 245, 255, ${lamp})`;
+      ctx.beginPath();
+      ctx.arc(0, -12.2, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (egg.type === 'serenity') {
+      // Firefly glowing amber tail reactor
+      const glow = 0.75 + 0.25 * Math.sin(time * 6);
+      ctx.fillStyle = `rgba(255, 168, 56, ${glow})`;
+      ctx.beginPath();
+      ctx.ellipse(-12.5, 1.5, 4.5, 3.0, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Main cargo hull & arched neck
+      ctx.fillStyle = '#9aa1ad';
+      ctx.beginPath();
+      ctx.ellipse(-2, 0.5, 10, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(5, -1.5);
+      ctx.quadraticCurveTo(11, -5.5, 15.5, -2.5);
+      ctx.lineTo(13, 1.2);
+      ctx.closePath();
+      ctx.fill();
+      // Side engine nacelle
+      ctx.fillStyle = '#757c87';
+      ctx.beginPath();
+      ctx.roundRect(-5, -5.8, 8, 2.4, 1);
+      ctx.fill();
+    } else if (egg.type === 'rocinante') {
+      // Bright blue Epstein drive cone
+      ctx.fillStyle = 'rgba(0, 225, 255, 0.78)';
+      ctx.beginPath();
+      ctx.moveTo(-13, -1.5);
+      ctx.lineTo(-24 - Math.sin(time * 18) * 2, 0);
+      ctx.lineTo(-13, 1.5);
+      ctx.closePath();
+      ctx.fill();
+      // Sleek MCRN hull
+      ctx.fillStyle = '#525b6e';
+      ctx.beginPath();
+      ctx.moveTo(15, 0);
+      ctx.lineTo(7, -2.8);
+      ctx.lineTo(-13, -2.4);
+      ctx.lineTo(-13, 2.4);
+      ctx.lineTo(7, 2.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#d9534f';
+      ctx.fillRect(-3, -2.4, 7, 1.2);
+    } else if (egg.type === 'viper_raider') {
+      // Colonial Viper Mk II leading
+      ctx.fillStyle = '#dce4f0';
+      ctx.beginPath();
+      ctx.moveTo(18, -3);
+      ctx.lineTo(4, -5.5);
+      ctx.lineTo(4, -0.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ff4d6d';
+      ctx.fillRect(6, -3.5, 5, 0.9);
+      ctx.fillStyle = '#00f5ff';
+      ctx.fillRect(1.5, -3.6, 2.5, 1.2);
+      // Cylon Raider chasing behind
+      const bob = Math.sin(time * 3.5) * 2.2;
+      ctx.fillStyle = '#6c7484';
+      ctx.beginPath();
+      ctx.ellipse(-10, 2.5 + bob, 6.5, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ff2e55';
+      ctx.beginPath();
+      ctx.arc(-4.5, 2.5 + bob, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  drawOceanEasterEgg(ctx, world, egg, camX, camY, viewW, viewH, time) {
+    let x = egg.x;
+    if (egg.speed) {
+      const patrol = 46;
+      x = egg.baseX + Math.sin(time * 0.28) * patrol;
+      egg.dir = Math.cos(time * 0.28) >= 0 ? 1 : -1;
+    }
+    const y = egg.y + Math.sin(time * 1.1) * 1.8;
+    if (x < camX - 60 || x > camX + viewW + 60 || y < camY - 60 || y > camY + viewH + 60) return;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(egg.dir < 0 ? -1 : 1, 1);
+
+    if (egg.type === 'nautilus') {
+      ctx.fillStyle = '#3d4f5c';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 18, 5.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#26343d';
+      ctx.fillRect(-4, -8.5, 7, 4.2);
+      // Sawtooth dorsal ridge
+      ctx.fillStyle = '#647d8c';
+      for (let rx = -10; rx <= 8; rx += 4) {
+        ctx.fillRect(rx, -6.2, 2.2, 1.5);
+      }
+      // Glowing amber porthole
+      ctx.fillStyle = '#ffcf54';
+      ctx.beginPath();
+      ctx.arc(6, -0.5, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (egg.type === 'yellow_submarine') {
+      ctx.fillStyle = '#ffd633';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 15, 5.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ff4d6d';
+      ctx.fillRect(-15, -1.0, 30, 1.8);
+      // Conning tower & periscope
+      ctx.fillStyle = '#ffd633';
+      ctx.fillRect(-3, -9, 6, 4.5);
+      ctx.strokeStyle = '#ff4d6d';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(0, -9);
+      ctx.lineTo(0, -13);
+      ctx.lineTo(3, -13);
+      ctx.stroke();
+      ctx.fillStyle = '#00f5ff';
+      for (const px of [-6, 0, 6]) {
+        ctx.beginPath();
+        ctx.arc(px, 1.2, 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (egg.type === 'rapture_lighthouse') {
+      ctx.fillStyle = '#3c4352';
+      ctx.beginPath();
+      ctx.moveTo(-8, 22);
+      ctx.lineTo(-5, -22);
+      ctx.lineTo(5, -22);
+      ctx.lineTo(8, 22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#252a36';
+      ctx.fillRect(-6, -24, 12, 2.5);
+      // Glowing Art-Deco beacon lantern
+      const pulse = 0.7 + 0.3 * Math.sin(time * 3.5);
+      ctx.fillStyle = `rgba(255, 207, 84, ${pulse})`;
+      ctx.beginPath();
+      ctx.arc(0, -27.5, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (egg.type === 'titanic') {
+      ctx.save();
+      ctx.rotate(-0.22);
+      // Sunken ocean liner hull
+      ctx.fillStyle = '#262b38';
+      ctx.beginPath();
+      ctx.moveTo(-26, -3);
+      ctx.lineTo(26, -4);
+      ctx.lineTo(20, 6);
+      ctx.lineTo(-24, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#dce4f0';
+      ctx.fillRect(-18, -6.5, 34, 3.0);
+      // 4 tilted funnels (amber/black)
+      for (let f = -13; f <= 11; f += 8) {
+        ctx.fillStyle = '#d98a3c';
+        ctx.fillRect(f, -12.5, 3.2, 6.2);
+        ctx.fillStyle = '#171921';
+        ctx.fillRect(f, -13.2, 3.2, 1.8);
+      }
+      // Faint warm portholes
+      ctx.fillStyle = 'rgba(255, 207, 84, 0.65)';
+      for (let px = -16; px <= 14; px += 5) {
+        ctx.fillRect(px, -5.4, 1.4, 1.2);
+      }
+      ctx.restore();
+    } else if (egg.type === 'kraken') {
+      // Giant Kraken mantle & glowing eyes
+      ctx.fillStyle = '#5c1f4d';
+      ctx.beginPath();
+      ctx.ellipse(0, -8, 7.5, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffcf54';
+      ctx.beginPath();
+      ctx.arc(-2.6, -3, 1.4, 0, Math.PI * 2);
+      ctx.arc(2.6, -3, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+      // 6 undulating tentacles
+      ctx.strokeStyle = '#7a2966';
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
+      for (let t = -2.5; t <= 2.5; t += 1) {
+        const wave = Math.sin(time * 2.6 + t * 1.4) * 4;
+        ctx.beginPath();
+        ctx.moveTo(t * 2.5, 1);
+        ctx.quadraticCurveTo(t * 5 + wave, 11, t * 6.5 - wave * 0.7, 20);
+        ctx.stroke();
+      }
+    } else if (egg.type === 'jaws_shark') {
+      // Great White Shark silhouette with dorsal fin & teeth
+      ctx.fillStyle = '#4a5a70';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 17, 4.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // White underbelly
+      ctx.fillStyle = '#c9d6e8';
+      ctx.beginPath();
+      ctx.ellipse(1, 2.2, 13, 2.1, 0, 0, Math.PI);
+      ctx.fill();
+      // Iconic tall dorsal fin & tail fin
+      ctx.fillStyle = '#4a5a70';
+      ctx.beginPath();
+      ctx.moveTo(-2, -4);
+      ctx.lineTo(3, -12);
+      ctx.lineTo(5, -3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-15, 0);
+      ctx.lineTo(-22, -6);
+      ctx.lineTo(-19, 0);
+      ctx.lineTo(-22, 5);
+      ctx.closePath();
+      ctx.fill();
+      // Eye & toothy grin
+      ctx.fillStyle = '#141824';
+      ctx.beginPath();
+      ctx.arc(11, -1.2, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(10.5, 1.3, 4.5, 1.0);
+    }
+
+    ctx.restore();
+  }
+
   drawProps(ctx, world, camX, camY, viewW, viewH, time) {
     for (const p of world.props) {
-      if (p.harvested) continue;
+      if (p.harvested || p.type === 'statue_liberty') continue;
       if (p.x < camX - 36 || p.x > camX + viewW + 36 || p.y < camY - 40 || p.y > camY + viewH + 40) continue;
       this.sprites.drawProp(ctx, p, time);
     }
@@ -1361,7 +1878,7 @@ export class PixelRenderer {
       if (pad.isBase) {
         this.sprites.drawBaseComplex(ctx, pad, time);
       } else {
-        const domeX = pad.domeSide === -1 ? pad.leftPx - 23 : pad.rightPx + 3;
+        const domeX = pad.domeSide === -1 ? pad.leftPx - 29 : pad.rightPx + 9;
         this.sprites.drawDome(ctx, domeX, pad.y, time);
       }
 
@@ -2085,6 +2602,13 @@ export class PixelRenderer {
         ctx.beginPath();
         ctx.ellipse(0, 0, p.size * 1.15, p.size * 0.55, 0, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.shape === 'rain') {
+        ctx.strokeStyle = p.color || '#ffe64d';
+        ctx.lineWidth = p.size || 0.9;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x - (p.vx || 0) * 0.032, p.y - (p.vy || 200) * 0.032);
+        ctx.stroke();
       } else if (p.shape === 'coconut') {
         ctx.translate(p.x, p.y);
         ctx.rotate(p.rot || 0);
@@ -2216,15 +2740,15 @@ export class PixelRenderer {
       lctx.fill();
 
       // Emissive Outpost Dome: punch full-brightness cutout directly over the dome so it glows through cave darkness!
-      const domeCx = (pad.domeSide === -1 ? pad.leftPx - 23 : pad.rightPx + 3) + 10;
-      const domeCy = pad.y - 4;
-      const gd = lctx.createRadialGradient(domeCx, domeCy, 6, domeCx, domeCy, 32);
+      const domeCx = pad.domeSide === -1 ? pad.leftPx - 19 : pad.rightPx + 19;
+      const domeCy = pad.y - 6;
+      const gd = lctx.createRadialGradient(domeCx, domeCy, 9, domeCx, domeCy, 46);
       gd.addColorStop(0, 'rgba(255,255,255,1)');
       gd.addColorStop(0.55, 'rgba(255,255,255,0.88)');
       gd.addColorStop(1, 'rgba(255,255,255,0)');
       lctx.fillStyle = gd;
       lctx.beginPath();
-      lctx.arc(domeCx, domeCy, 32, 0, Math.PI * 2);
+      lctx.arc(domeCx, domeCy, 46, 0, Math.PI * 2);
       lctx.fill();
 
       // Emissive blinking pad beacon lights: punch small bright cutouts so they shine & cast light in caves!

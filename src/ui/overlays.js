@@ -7,6 +7,7 @@ import {
   DEFAULT_KEY_BINDS,
   DEFAULT_PAD_BINDS
 } from '../game/upgrades.js';
+import { EASTER_EGG_LABELS } from '../game/worldGen.js';
 
 const KEY_LABELS = {
   Space: 'SPACE',
@@ -1036,14 +1037,173 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
   });
 }
 
+const DEBUG_PIN_CODE = '020991';
+
+function hasNoHardwareKeyboard() {
+  return (
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0 ||
+    (window.matchMedia?.('(any-pointer: coarse)').matches ?? false)
+  );
+}
+
+function buildDebugPinPanel(panel, engine, meta, saveMetaFn, toastFn) {
+  let entered = '';
+  let showNumpad = hasNoHardwareKeyboard();
+  let errorMsg = '';
+
+  const cleanup = () => {
+    window.removeEventListener('keydown', onPinKeyDown, true);
+    if (window.__vlPinCleanup === cleanup) window.__vlPinCleanup = null;
+  };
+  if (typeof window.__vlPinCleanup === 'function') window.__vlPinCleanup();
+  window.__vlPinCleanup = cleanup;
+
+  const trySubmit = () => {
+    if (entered === DEBUG_PIN_CODE) {
+      cleanup();
+      meta.debugUnlocked = true;
+      saveMetaFn();
+      engine.audio.playUpgrade();
+      toastFn?.('DEBUG MODE UNLOCKED', false);
+      buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn);
+    } else if (entered.length >= DEBUG_PIN_CODE.length) {
+      engine.audio.playWarning();
+      entered = '';
+      errorMsg = 'INCORRECT PIN';
+      renderPinUi();
+    }
+  };
+
+  const pushDigit = (d) => {
+    if (entered.length >= DEBUG_PIN_CODE.length) return;
+    errorMsg = '';
+    entered += d;
+    engine.audio.playClick();
+    renderPinUi();
+    if (entered.length === DEBUG_PIN_CODE.length) {
+      setTimeout(trySubmit, 90);
+    }
+  };
+
+  const backspace = () => {
+    if (!entered.length) return;
+    errorMsg = '';
+    entered = entered.slice(0, -1);
+    engine.audio.playClick();
+    renderPinUi();
+  };
+
+  function onPinKeyDown(e) {
+    if (engine.mode !== 'debug' || meta.debugUnlocked) {
+      cleanup();
+      return;
+    }
+    if (/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      pushDigit(e.key);
+    } else if (e.code === 'Backspace') {
+      e.preventDefault();
+      e.stopPropagation();
+      backspace();
+    } else if (e.code === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      trySubmit();
+    } else if (e.code === 'Escape' || e.code === 'F9' || e.code === 'Backquote') {
+      e.preventDefault();
+      e.stopPropagation();
+      cleanup();
+      engine.audio.playClick();
+      engine.resumeFromOverlay();
+    }
+  }
+  window.addEventListener('keydown', onPinKeyDown, true);
+
+  function renderPinUi() {
+    const slots = Array.from({ length: DEBUG_PIN_CODE.length }, (_, i) => {
+      const filled = i < entered.length;
+      return `<div style="width: 28px; height: 34px; border: 2px solid ${errorMsg ? 'var(--accent-pink)' : filled ? 'var(--accent-cyan)' : 'var(--border-mid)'}; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 16px; color: var(--accent-cyan); background: rgba(12, 8, 30, 0.75);">${filled ? '●' : ''}</div>`;
+    }).join('');
+
+    panel.innerHTML = `
+      <div style="text-align: center; padding: 8px 4px;">
+        <h2 class="panel-title">DEBUG LOCKED</h2>
+        <div class="panel-subtitle" style="margin-bottom: 14px;">${errorMsg ? `<span style="color: var(--accent-pink)">${errorMsg}</span>` : showNumpad ? 'ENTER 6-DIGIT PIN' : 'TYPE 6-DIGIT PIN ON KEYBOARD'}</div>
+
+        <div style="display: flex; gap: 8px; justify-content: center; margin-bottom: 14px;">${slots}</div>
+
+        ${showNumpad ? `
+          <div style="display: grid; grid-template-columns: repeat(3, 56px); gap: 8px; justify-content: center; margin-bottom: 14px;">
+            ${['1', '2', '3', '4', '5', '6', '7', '8', '9', 'CLR', '0', '⌫'].map((k) => `
+              <button class="px-btn px-btn-secondary pin-pad-btn" data-key="${k}" style="padding: 10px 0; font-size: 14px;">${k}</button>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div class="btn-row" style="justify-content: center;">
+          ${!showNumpad ? '<button class="px-btn px-btn-secondary" id="btn-show-numpad">NUMPAD</button>' : ''}
+          <button class="px-btn px-btn-secondary" id="btn-pin-cancel">CANCEL</button>
+        </div>
+      </div>
+    `;
+
+    panel.querySelectorAll('.pin-pad-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.key;
+        if (k === 'CLR') {
+          entered = '';
+          errorMsg = '';
+          engine.audio.playClick();
+          renderPinUi();
+        } else if (k === '⌫') {
+          backspace();
+        } else {
+          pushDigit(k);
+        }
+      });
+    });
+
+    panel.querySelector('#btn-show-numpad')?.addEventListener('click', () => {
+      engine.audio.playClick();
+      showNumpad = true;
+      renderPinUi();
+    });
+
+    panel.querySelector('#btn-pin-cancel')?.addEventListener('click', () => {
+      cleanup();
+      engine.audio.playClick();
+      engine.resumeFromOverlay();
+    });
+  }
+
+  renderPinUi();
+}
+
 function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
+  if (!meta.debugUnlocked) {
+    buildDebugPinPanel(panel, engine, meta, saveMetaFn, toastFn);
+    return;
+  }
   const rs = engine.runStats;
   const stormPhase = engine.meteorStorm?.phase || 'idle';
+  const iss = engine.issUrine || { status: 'OFFLINE', level: null, recycleCount: 0 };
+  const issLevelText = typeof iss.level === 'number' ? `${iss.level.toFixed(1)}%` : '--%';
 
   panel.innerHTML = `
     <div class="panel-scroll">
       <h2 class="panel-title">DEBUG CONSOLE</h2>
       <div class="panel-subtitle">SECTOR ${rs.sector} · ${rs.chassis.name} · STORM: ${stormPhase.toUpperCase()}</div>
+
+      <div class="section-head"><span>ISS LIVE TELEMETRY (NODE3000005)</span><span style="color: var(--accent-cyan)">${iss.status}</span></div>
+      <div class="stat-row" style="justify-content: space-between; align-items: center;">
+        <div class="stat-chip" style="border-color: var(--accent-amber)">
+          ISS URINE TANK: <strong id="dbg-iss-urine" style="color: var(--accent-amber)">${issLevelText}</strong>
+          <span style="opacity: 0.7; margin-left: 6px;">(${iss.recycleCount || 0} RECYCLES)</span>
+        </div>
+        <button class="px-btn px-btn-amber" id="dbg-yellow-rain">☔ TEST YELLOW RAIN</button>
+      </div>
 
       <div class="section-head"><span>RANDOM EVENTS &amp; QUICK ACTIONS</span><span>F9 / \`</span></div>
       <div class="btn-row">
@@ -1060,6 +1220,7 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
         <button class="px-btn px-btn-secondary" id="dbg-draft">PERK DRAFT</button>
         <button class="px-btn px-btn-secondary" id="dbg-chute">🪂 GIVE PARACHUTE PERK</button>
         <button class="px-btn px-btn-secondary" id="dbg-refresh-missions">REFRESH 3 MISSIONS</button>
+        <button class="px-btn px-btn-amber" id="dbg-easter-egg">🥚 SPAWN EASTER EGG</button>
         <button class="px-btn px-btn-secondary" id="dbg-currency">+500 ₵ / +20 ◆</button>
         <button class="px-btn px-btn-secondary" id="dbg-refill">REFILL 100%</button>
       </div>
@@ -1130,6 +1291,12 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
     refresh();
   });
 
+  panel.querySelector('#dbg-yellow-rain')?.addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.triggerYellowRain(14, 'DEBUG: ISS YELLOW RAIN TRIGGERED!');
+    engine.resumeFromOverlay();
+  });
+
   panel.querySelector('#dbg-next-sec').addEventListener('click', () => {
     engine.audio.playClick();
     engine.debugAdvanceSector(1);
@@ -1154,6 +1321,13 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
   panel.querySelector('#dbg-refresh-missions').addEventListener('click', () => {
     engine.debugRefreshMissions();
     toastFn?.('DEBUG: REFRESHED 3 AVAILABLE MISSIONS', false);
+    refresh();
+  });
+
+  panel.querySelector('#dbg-easter-egg')?.addEventListener('click', () => {
+    const spawned = engine.debugSpawnEasterEgg();
+    const label = EASTER_EGG_LABELS[spawned] || (spawned || 'NONE').toUpperCase();
+    toastFn?.(`EASTER EGG SPAWNED: ${label}`, false);
     refresh();
   });
 

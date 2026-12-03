@@ -1,8 +1,9 @@
 // Core Physics, Controls, Collision, Mission Flow & Particle Engine for Verdant Lander
 
 import { TILE, PALETTE } from './palette.js';
-import { generateSector, TILE_SIZE } from './worldGen.js';
+import { generateSector, spawnEasterEggOnWorld, TILE_SIZE } from './worldGen.js';
 import { generateSectorContracts } from './missions.js';
+import { IssUrineMonitor } from './issTelemetry.js';
 import {
   CHASSIS_LIST,
   WORKSHOP_UPGRADES,
@@ -82,6 +83,17 @@ export class GameEngine {
     this.mysteryCrate = null;
     this.reentryIntensity = 0;
     this.stuntTracker = { spinAcc: 0, hangAcc: 0 };
+    this.yellowRainTimer = 0;
+    this.issUrine = { status: 'CONNECTING', level: null, prevLevel: null, lastUpdated: null, recycleCount: 0 };
+    this.issMonitor = new IssUrineMonitor({
+      onUpdate: (snap) => {
+        this.issUrine = snap;
+      },
+      onRecycleDrop: (prev, next) => {
+        this.triggerYellowRain(14, `ISS URINE RECYCLING (${prev.toFixed(1)}% → ${next.toFixed(1)}%) — YELLOW RAIN!`);
+      }
+    });
+    this.issMonitor.start();
 
     this.camera = { x: 800, y: 260, zoom: 1.0, targetZoom: 1.0, freeLook: false };
     this.lander = this.makeFreshLander(800, 260);
@@ -280,6 +292,7 @@ export class GameEngine {
     this.mysteryCrate = snap.mysteryCrate || null;
     this.reentryIntensity = 0;
     this.stuntTracker = { spinAcc: 0, hangAcc: 0 };
+    this.yellowRainTimer = 0;
     this.activeMission = snap.activeMissionId
       ? this.contracts.find((c) => c.id === snap.activeMissionId && !c.completed) || null
       : null;
@@ -467,6 +480,7 @@ export class GameEngine {
     this.mysteryCrate = null;
     this.reentryIntensity = 0;
     this.stuntTracker = { spinAcc: 0, hangAcc: 0 };
+    this.yellowRainTimer = 0;
     this.rollOfferedContracts(3);
     if (!isTitlePreview) {
       this.spawnBoulders(7);
@@ -1272,6 +1286,18 @@ export class GameEngine {
     return this.refreshMissions(0);
   }
 
+  debugSpawnEasterEgg() {
+    const w = this.world;
+    if (!w) return null;
+    const prevProp = w.props.find((p) =>
+      ['statue_liberty', 'stargate', 'monolith', 'delorean', 'walle', 'r2d2', 'portal_cube', 'xeno_egg', 'xwing_pond'].includes(p.type)
+    );
+    const prevType = w.skyEasterEgg?.type || w.oceanEasterEgg?.type || prevProp?.type || null;
+    const chosen = spawnEasterEggOnWorld(w, Math.random, prevType);
+    this.audio.playClick();
+    return chosen;
+  }
+
   abandonRunToTitle() {
     clearAutoSave();
     this.returnToTitle(false);
@@ -1544,6 +1570,7 @@ export class GameEngine {
     this.updatePropInteractions(dt);
     this.updateCollectibles(dt);
     this.updateCrystalHarvest(dt);
+    this.updateYellowRain(dt);
     this.updateParticles(dt);
     this.updatePopups(dt);
     this.updateCamera(dt);
@@ -2452,9 +2479,19 @@ export class GameEngine {
     this.applyBlastDamage(9 + 27 * falloff, bx, by);
   }
 
-  // Grow a crystal outcrop where a meteor slammed into terrain
+  // Grow a crystal outcrop where a meteor slammed into terrain (never on pads or dome shelves)
   spawnMeteorOutcrop(tx, ty) {
-    const aboveIsAir = (x, y) => this.world.getTile(x, y - 1) === TILE.AIR && this.world.getTile(x, y) !== TILE.AIR;
+    const isPadOrDome = (x, y) =>
+      this.world.pads.some(
+        (p) =>
+          x >= (p.shelfLeft ?? p.tileX - 3) - 1 &&
+          x <= (p.shelfRight ?? p.tileX + p.tileW + 2) + 1 &&
+          Math.abs(y - p.tileY) <= 4
+      );
+    const aboveIsAir = (x, y) => {
+      const t = this.world.getTile(x, y);
+      return this.world.getTile(x, y - 1) === TILE.AIR && t !== TILE.AIR && t !== TILE.PAD && !isPadOrDome(x, y);
+    };
     let px = -1;
     let py = -1;
     if (aboveIsAir(tx, ty)) {
@@ -2821,6 +2858,40 @@ export class GameEngine {
           obj.droppedInAir = false;
         }
       }
+    }
+  }
+
+  triggerYellowRain(duration = 14, reason = 'ISS URINE RECYCLING — YELLOW RAIN!') {
+    this.yellowRainTimer = Math.max(this.yellowRainTimer, duration);
+    if (this.mode === 'playing') {
+      this.cb.onToast?.(reason, true);
+    }
+  }
+
+  updateYellowRain(dt) {
+    if (this.yellowRainTimer <= 0 || !this.world) return;
+    this.yellowRainTimer = Math.max(0, this.yellowRainTimer - dt);
+    const zoom = this.camera.zoom || 1;
+    const viewW = (this.renderer?.vw || 440) / zoom;
+    const viewH = (this.renderer?.vh || 340) / zoom;
+    const windVx = (this.world.surfaceWind || 0) * 0.55;
+    const count = Math.min(26, Math.max(3, Math.round(dt * 180 * (viewW / 440))));
+    const lifeSec = Math.max(1.5, (viewH + 80) / 185);
+    for (let i = 0; i < count; i++) {
+      const px = this.camera.x + (Math.random() - 0.5) * (viewW + 120);
+      const py = this.camera.y - viewH * 0.52 - Math.random() * 30;
+      this.particles.push({
+        x: px,
+        y: py,
+        vx: windVx + (Math.random() - 0.5) * 14,
+        vy: 185 + Math.random() * 75,
+        life: lifeSec,
+        maxLife: lifeSec,
+        size: 0.75 + Math.random() * 0.45,
+        color: Math.random() < 0.7 ? '#ffe64d' : '#ffcf54',
+        shape: 'rain',
+        ambient: true
+      });
     }
   }
 
@@ -3407,22 +3478,34 @@ export class GameEngine {
   spawnOreNodes(count = 3, color = '#ff9d3b', hiColor = '#ffcf54') {
     this.oreNodes = [];
     if (!this.world) return;
-    const { cols, rows, surfaceY, shorelineDist, pads } = this.world;
-    const minTx = (shorelineDist || 30) + 10;
+    const { cols, rows, shorelineDist, pads } = this.world;
+    const minTx = (shorelineDist || 30) + 6;
     const maxTx = cols - minTx;
     const candidates = [];
 
-    for (let tx = minTx; tx <= maxTx; tx += 4) {
-      const nearPad = pads.some((p) => !p.isCave && Math.abs(tx - Math.round(p.x / TILE_SIZE)) < 11);
-      if (nearPad) continue;
-      let ty = 10;
-      while (ty < rows - 6 && this.world.getTile(tx, ty) === TILE.AIR) ty++;
-      if (ty >= this.world.seaLevelPx / TILE_SIZE - 1) continue;
-      if (this.world.getWater && this.world.getWater(tx, ty - 1) > 0) continue;
-      const leftH = surfaceY[Math.max(0, tx - 1)] || ty;
-      const rightH = surfaceY[Math.min(cols - 1, tx + 1)] || ty;
-      if (Math.abs(leftH - ty) <= 2 && Math.abs(rightH - ty) <= 2) {
-        candidates.push({ tx, ty });
+    for (let tx = minTx; tx <= maxTx; tx += 3) {
+      for (let ty = 55; ty < rows - 3; ty++) {
+        if (
+          this.world.getTile(tx, ty) !== TILE.CAVE_FLOOR ||
+          this.world.getTile(tx - 1, ty) !== TILE.CAVE_FLOOR ||
+          this.world.getTile(tx + 1, ty) !== TILE.CAVE_FLOOR
+        ) continue;
+        if (
+          this.world.getTile(tx, ty - 1) !== TILE.AIR ||
+          this.world.getTile(tx, ty - 2) !== TILE.AIR ||
+          this.world.getTile(tx, ty - 3) !== TILE.AIR
+        ) continue;
+        if (this.world.getWater && this.world.getWater(tx, ty - 1) > 0) continue;
+        const nearPad = pads.some(
+          (p) =>
+            p.isCave &&
+            tx >= (p.shelfLeft ?? p.tileX - 3) - 2 &&
+            tx <= (p.shelfRight ?? p.tileX + p.tileW + 2) + 2 &&
+            Math.abs(ty - p.tileY) <= 6
+        );
+        if (!nearPad) {
+          candidates.push({ tx, ty });
+        }
       }
     }
 
@@ -3430,7 +3513,7 @@ export class GameEngine {
     const chosen = [];
     for (const c of candidates) {
       if (chosen.length >= count) break;
-      if (chosen.some((x) => Math.abs(x.tx - c.tx) < 22)) continue;
+      if (chosen.some((x) => Math.hypot(x.tx - c.tx, x.ty - c.ty) < 18)) continue;
       chosen.push(c);
     }
     for (const c of candidates) {

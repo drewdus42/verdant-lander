@@ -306,7 +306,7 @@ export function generateSectorContracts(world, sectorNum) {
       oreType: copy.oreType,
       oreColor: copy.oreColor,
       oreHiColor: copy.oreHiColor,
-      zoneTag: 'OUTCROPS',
+      zoneTag: 'CAVE VEINS',
       riskTag: 'MINING',
       fromPadId: basePad.id,
       fromName: 'ORE VEINS',

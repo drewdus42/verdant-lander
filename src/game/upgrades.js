@@ -409,6 +409,7 @@ export function loadMetaSave() {
       return {
         bestSector: parsed.bestSector || 1,
         totalDeliveries: parsed.totalDeliveries || 0,
+        debugUnlocked: Boolean(parsed.debugUnlocked),
         settings: {
           muted: Boolean(parsed.settings?.muted),
           musicVol: typeof parsed.settings?.musicVol === 'number'
@@ -434,6 +435,7 @@ export function loadMetaSave() {
   return {
     bestSector: 1,
     totalDeliveries: 0,
+    debugUnlocked: false,
     settings: {
       muted: false,
       musicVol: 0.75,

@@ -720,6 +720,72 @@ function drawProp(ctx, p, time) {
     drawCanopy(-3.2, -2.6, 5.5, '#00e6b4');
     drawCanopy(3.5, -1.2, 4.8, '#00c4a7');
     drawCanopy(-1.6, -5.0, 4.0, '#7dffdf');
+  } else if (p.type === 'tree_pine') {
+    // Layered Synthwave Evergreen / Pine
+    ctx.fillStyle = '#2d1147';
+    ctx.fillRect(-1.5, -12, 3.0, 13);
+    const tiers = [
+      [-9.5, -5.5, 0, -14.5, '#055449'],
+      [-7.8, -11.0, 0, -20.0, '#00a88f'],
+      [-6.0, -16.5, 0, -25.0, '#00e6b4'],
+      [-3.8, -21.5, 0, -28.5, '#7dffdf']
+    ];
+    for (const [lx, by, tx, ty, col] of tiers) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(lx + sway * 0.4, by);
+      ctx.lineTo(tx + sway * 0.8, ty);
+      ctx.lineTo(-lx + sway * 0.4, by);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (p.type === 'tree_forked') {
+    // Forked bonsai-style twin-canopy tree
+    ctx.strokeStyle = '#2d1147';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.lineTo(0, -8);
+    ctx.quadraticCurveTo(-2, -11, -5.5 + sway * 0.4, -14.5);
+    ctx.moveTo(0, -8);
+    ctx.quadraticCurveTo(2.5, -10.5, 5.2 + sway * 0.4, -12.5);
+    ctx.stroke();
+
+    const puff = (cx, cy, r, col) => {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    puff(-5.5 + sway * 0.6, -15.5, 4.8, '#076b5a');
+    puff(-6.2 + sway * 0.6, -16.8, 3.6, '#00e6b4');
+    puff(5.2 + sway * 0.6, -13.5, 4.0, '#055449');
+    puff(4.6 + sway * 0.6, -14.5, 2.9, '#7dffdf');
+  } else if (p.type === 'tree_blossom') {
+    // Synthwave Cherry-Blossom tree with glowing pink/magenta canopy
+    ctx.fillStyle = '#2d1147';
+    ctx.beginPath();
+    ctx.moveTo(-2.2, 1);
+    ctx.quadraticCurveTo(-1.0, -6, -1.2 + sway * 0.3, -13);
+    ctx.lineTo(1.4 + sway * 0.3, -13);
+    ctx.quadraticCurveTo(1.2, -6, 2.6, 1);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.translate(sway, -15);
+    const bPuff = (cx, cy, r, col) => {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    bPuff(-4.2, 1.2, 5.4, '#8f1d69');
+    bPuff(4.2, 1.5, 5.0, '#731454');
+    bPuff(0, -1.5, 6.8, '#d93898');
+    bPuff(-2.8, -2.8, 4.6, '#ff6ec7');
+    bPuff(2.6, -1.5, 4.0, '#ff42b3');
+    bPuff(-1.2, -4.8, 3.2, '#ffc2eb');
   } else if (p.type === 'tree_tall') {
     // Tall synthwave cypress with neon cyan/magenta gradient glow
     ctx.fillStyle = '#2d1147';
@@ -759,6 +825,22 @@ function drawProp(ctx, p, time) {
     drawPuff(-1.8, -5.0, 3.5, '#00cfa3');
     drawPuff(2.5, -4.2, 2.8, '#00b892');
     drawPuff(-2.0, -6.2, 1.8, '#85ffe2');
+    if (p.berries) {
+      ctx.fillStyle = p.berries;
+      const berrySpots = [
+        [-4.0, -2.8],
+        [-1.6, -5.4],
+        [0.4, -3.5],
+        [2.6, -4.4],
+        [4.2, -2.1],
+        [-2.8, -1.8]
+      ];
+      for (const [bx, by] of berrySpots) {
+        ctx.beginPath();
+        ctx.arc(bx, by, 0.85, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   } else if (p.type === 'palm_left' || p.type === 'palm_right') {
     // Iconic Synthwave Beach Palm Tree leaning gently toward the ocean!
     const dir = p.type === 'palm_left' ? -1 : 1;
@@ -807,6 +889,349 @@ function drawProp(ctx, p, time) {
     ctx.arc(-1.2, 1.8, 1.2, 0, Math.PI * 2);
     ctx.arc(1.2, 2.0, 1.2, 0, Math.PI * 2);
     ctx.fill();
+  } else if (p.type === 'statue_liberty') {
+    // Half-buried Statue of Liberty tilted in the beach sand!
+    ctx.save();
+    ctx.translate(-4, 0.5);
+    ctx.rotate(-0.34);
+
+    // Draped oxidized-copper torso & shoulder emerging from sand
+    ctx.fillStyle = '#1b6d63';
+    ctx.beginPath();
+    ctx.moveTo(-7.5, 4);
+    ctx.lineTo(-5.8, -11);
+    ctx.lineTo(5.2, -10.5);
+    ctx.lineTo(7.2, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Toga fold & rim highlights
+    ctx.fillStyle = '#38bfa7';
+    ctx.beginPath();
+    ctx.moveTo(-5.4, -10.5);
+    ctx.lineTo(-1.0, -10.5);
+    ctx.lineTo(-4.2, 2.5);
+    ctx.lineTo(-6.8, 2.5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#7dffdf';
+    ctx.lineWidth = 0.6;
+    ctx.beginPath();
+    ctx.moveTo(-3.2, -9.5);
+    ctx.lineTo(2.4, -1.5);
+    ctx.moveTo(-0.8, -9.5);
+    ctx.lineTo(3.8, -2.5);
+    ctx.stroke();
+
+    // Left arm & tablet half-submerged
+    ctx.fillStyle = '#2a9685';
+    ctx.fillRect(3.2, -7.8, 4.2, 5.4);
+    ctx.strokeStyle = '#144f48';
+    ctx.lineWidth = 0.5;
+    ctx.strokeRect(3.2, -7.8, 4.2, 5.4);
+
+    // Raised right arm holding the torch
+    ctx.strokeStyle = '#2ea390';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-4.8, -10);
+    ctx.lineTo(-7.2, -21);
+    ctx.stroke();
+
+    // Unlit weathered copper torch cup
+    ctx.fillStyle = '#2ea390';
+    ctx.beginPath();
+    ctx.moveTo(-8.8, -21);
+    ctx.lineTo(-5.6, -21);
+    ctx.lineTo(-6.3, -23.0);
+    ctx.lineTo(-8.1, -23.0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#144f48';
+    ctx.fillRect(-8.3, -23.4, 2.2, 0.7);
+
+    // Head & neck
+    ctx.fillStyle = '#2ea390';
+    ctx.fillRect(-1.8, -13.2, 3.2, 2.8);
+    ctx.beginPath();
+    ctx.arc(-0.2, -15.4, 3.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#7dffdf';
+    ctx.beginPath();
+    ctx.arc(-0.9, -15.8, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Iconic 7-spike Liberty crown
+    ctx.strokeStyle = '#7dffdf';
+    ctx.lineWidth = 0.85;
+    for (let s = -3; s <= 3; s++) {
+      const ang = -Math.PI / 2 + s * 0.34;
+      ctx.beginPath();
+      ctx.moveTo(-0.2 + Math.cos(ang) * 2.6, -15.8 + Math.sin(ang) * 2.6);
+      ctx.lineTo(-0.2 + Math.cos(ang) * 5.6, -15.8 + Math.sin(ang) * 5.6);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (p.type === 'stargate') {
+    // Stargate sitting on a stepped stone pedestal with glowing chevrons & shimmering event horizon!
+    ctx.save();
+    ctx.translate(-4, 0);
+
+    // Shimmering liquid-cyan event horizon inside the gate
+    const cx = 0;
+    const cy = -10.5;
+    const rOuter = 10.2;
+    const rInner = 7.4;
+    const pulse = 0.78 + 0.22 * Math.sin(time * 3.4 + p.x);
+
+    const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, rInner);
+    grad.addColorStop(0, `rgba(180, 252, 255, ${0.88 * pulse})`);
+    grad.addColorStop(0.55, `rgba(0, 212, 255, ${0.72 * pulse})`);
+    grad.addColorStop(1, 'rgba(18, 86, 168, 0.85)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rInner, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle concentric water-ripple rings on the event horizon
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+    ctx.lineWidth = 0.55;
+    for (let k = 0; k < 2; k++) {
+      const rr = ((time * 3.5 + k * 3.6) % (rInner - 1)) + 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Carved dark-slate naquadah ring
+    ctx.strokeStyle = '#47556e';
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    ctx.arc(cx, cy, (rOuter + rInner) * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner bevel & outer rim highlight
+    ctx.strokeStyle = '#7e91b0';
+    ctx.lineWidth = 0.65;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rOuter, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, rInner, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 9 evenly-spaced chevrons around the ring (7 visible above pedestal, 2 tucked behind base)
+    for (let c = 0; c < 9; c++) {
+      const ang = -Math.PI / 2 + (c * Math.PI * 2) / 9;
+      const vx = cx + Math.cos(ang) * ((rOuter + rInner) * 0.5);
+      const vy = cy + Math.sin(ang) * ((rOuter + rInner) * 0.5);
+      ctx.save();
+      ctx.translate(vx, vy);
+      ctx.rotate(ang + Math.PI / 2);
+      ctx.fillStyle = '#ff9d3b';
+      ctx.beginPath();
+      ctx.moveTo(-1.15, -1.15);
+      ctx.lineTo(1.15, -1.15);
+      ctx.lineTo(0, 1.15);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Stepped stone pedestal & ramp at the base
+    ctx.fillStyle = '#2d354a';
+    ctx.fillRect(-11.5, -2.6, 23, 2.8);
+    ctx.fillStyle = '#434f6b';
+    ctx.fillRect(-8.5, -4.4, 17, 2.0);
+    ctx.restore();
+  } else if (p.type === 'monolith') {
+    // 2001: A Space Odyssey 1:4:9 obsidian slab
+    ctx.save();
+    ctx.translate(-4, 0);
+    ctx.fillStyle = '#070612';
+    ctx.fillRect(-3.6, -21, 7.2, 21);
+    ctx.strokeStyle = 'rgba(0, 245, 255, 0.55)';
+    ctx.lineWidth = 0.65;
+    ctx.strokeRect(-3.6, -21, 7.2, 21);
+    ctx.fillStyle = 'rgba(255, 66, 179, 0.16)';
+    ctx.fillRect(-3.2, -20.5, 2.0, 20);
+    ctx.restore();
+  } else if (p.type === 'delorean') {
+    // Back to the Future DeLorean with twin flame tire tracks & cyan flux glow
+    ctx.save();
+    ctx.translate(-4, 0);
+    // Twin flame tire tracks behind it
+    ctx.fillStyle = '#ff6d2e';
+    ctx.fillRect(-19, -0.8, 10, 0.9);
+    ctx.fillStyle = '#ffcf54';
+    ctx.fillRect(-17, -1.3, 7, 0.6);
+    // Brushed-steel wedge body
+    ctx.fillStyle = '#b9c6d8';
+    ctx.beginPath();
+    ctx.moveTo(-9, -1.5);
+    ctx.lineTo(-9, -4.8);
+    ctx.lineTo(-4, -7.2);
+    ctx.lineTo(3, -7.2);
+    ctx.lineTo(9, -3.5);
+    ctx.lineTo(9, -1.5);
+    ctx.closePath();
+    ctx.fill();
+    // Open gullwing door & flux-capacitor cyan trim
+    ctx.strokeStyle = '#9aa8bd';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-1, -7.2);
+    ctx.lineTo(2, -11.5);
+    ctx.stroke();
+    ctx.fillStyle = '#00f5ff';
+    ctx.fillRect(-8.5, -3.4, 17, 0.9);
+    // Wheels
+    ctx.fillStyle = '#181826';
+    ctx.beginPath();
+    ctx.arc(-5.5, -1.5, 1.8, 0, Math.PI * 2);
+    ctx.arc(5.5, -1.5, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (p.type === 'walle') {
+    // Weathered yellow WALL-E robot
+    ctx.save();
+    ctx.translate(-4, 0);
+    // Treads
+    ctx.fillStyle = '#2b2d3b';
+    ctx.beginPath();
+    ctx.roundRect(-4.5, -2.8, 9, 2.8, 1.2);
+    ctx.fill();
+    // Boxy yellow compactor body
+    ctx.fillStyle = '#e5a93c';
+    ctx.fillRect(-3.6, -7.5, 7.2, 5.0);
+    ctx.fillStyle = '#9c6e24';
+    ctx.fillRect(-2.5, -6.5, 5.0, 1.5);
+    // Neck & binocular eyes
+    ctx.strokeStyle = '#9aa3b2';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(0, -7.5);
+    ctx.lineTo(0, -10.5);
+    ctx.stroke();
+    ctx.fillStyle = '#c9d4e3';
+    ctx.fillRect(-3.2, -12.4, 2.8, 2.2);
+    ctx.fillRect(0.4, -12.4, 2.8, 2.2);
+    ctx.fillStyle = '#182436';
+    ctx.beginPath();
+    ctx.arc(-1.8, -11.3, 0.7, 0, Math.PI * 2);
+    ctx.arc(1.8, -11.3, 0.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (p.type === 'r2d2') {
+    // R2-D2 astromech droid
+    ctx.save();
+    ctx.translate(-4, 0);
+    ctx.fillStyle = '#d9e3f0';
+    ctx.fillRect(-3.2, -7.5, 6.4, 6.5);
+    // Side legs
+    ctx.fillRect(-4.2, -6.5, 1.2, 6.5);
+    ctx.fillRect(3.0, -6.5, 1.2, 6.5);
+    // Blue dome & panels
+    ctx.fillStyle = '#2d72d9';
+    ctx.beginPath();
+    ctx.arc(0, -7.5, 3.2, Math.PI, 0);
+    ctx.fill();
+    ctx.fillRect(-2.0, -6.2, 4.0, 1.2);
+    ctx.fillRect(-1.4, -4.2, 2.8, 1.2);
+    // Blinking holoprojector LED
+    ctx.fillStyle = Math.sin(time * 4.2) > 0 ? '#ff3864' : '#00f5ff';
+    ctx.beginPath();
+    ctx.arc(0, -8.8, 0.75, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (p.type === 'portal_cube') {
+    // Companion Cube + Aperture Turret
+    ctx.save();
+    ctx.translate(-4, 0);
+    // Companion Cube
+    ctx.fillStyle = '#b9c4d6';
+    ctx.fillRect(-6.5, -6.5, 6.5, 6.5);
+    ctx.strokeStyle = '#ff59a3';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(-6.5, -6.5, 6.5, 6.5);
+    ctx.fillStyle = '#ff59a3';
+    ctx.beginPath();
+    ctx.arc(-3.25, -3.25, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    // Small white Aperture Turret with red laser dot
+    ctx.strokeStyle = '#8b95a8';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(5.0, -3.5);
+    ctx.lineTo(3.2, 0);
+    ctx.moveTo(5.0, -3.5);
+    ctx.lineTo(6.8, 0);
+    ctx.stroke();
+    ctx.fillStyle = '#eef4ff';
+    ctx.beginPath();
+    ctx.ellipse(5.0, -5.2, 2.0, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ff2e55';
+    ctx.beginPath();
+    ctx.arc(6.0, -5.4, 0.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 46, 85, 0.45)';
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    ctx.moveTo(6.4, -5.4);
+    ctx.lineTo(14.0, -5.4);
+    ctx.stroke();
+    ctx.restore();
+  } else if (p.type === 'xeno_egg') {
+    // Pulsing Xenomorph Ovomorph Egg in a cave
+    ctx.save();
+    ctx.translate(-4, 0);
+    const pulse = 0.92 + 0.08 * Math.sin(time * 2.8);
+    ctx.fillStyle = '#293b2a';
+    ctx.beginPath();
+    ctx.ellipse(0, -5.5 * pulse, 4.2, 6.0 * pulse, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#567844';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    // Bioluminescent top slit
+    ctx.fillStyle = '#9eff63';
+    ctx.beginPath();
+    ctx.ellipse(0, -10.2 * pulse, 1.7, 0.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (p.type === 'xwing_pond') {
+    // Dagobah-style crashed X-Wing emerging from pond
+    ctx.save();
+    ctx.translate(-4, 0);
+    ctx.rotate(-0.42);
+    ctx.fillStyle = '#cfd8e6';
+    ctx.beginPath();
+    ctx.moveTo(-6, -2.5);
+    ctx.lineTo(11, -1.2);
+    ctx.lineTo(11, 1.2);
+    ctx.lineTo(-6, 2.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ff4d6d';
+    ctx.fillRect(3, -1.4, 4, 0.9);
+    // Open S-foil wings
+    ctx.strokeStyle = '#b4c2d8';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-4, -1.8);
+    ctx.lineTo(-10, -8.5);
+    ctx.moveTo(-4, 1.8);
+    ctx.lineTo(-9, 6.0);
+    ctx.stroke();
+    // Astromech dome
+    ctx.fillStyle = '#2d72d9';
+    ctx.beginPath();
+    ctx.arc(0.5, -2.2, 1.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   } else if (p.type === 'fern') {
     const fronds = [
       [-6, -5, -2, -7],
@@ -886,6 +1311,7 @@ function drawProp(ctx, p, time) {
 function drawDome(ctx, x, y, time) {
   ctx.save();
   ctx.translate(x + 10, y + 1);
+  ctx.scale(1.5, 1.5);
 
   const glow = ctx.createRadialGradient(0, -4, 1, 0, -4, 15);
   glow.addColorStop(0, 'rgba(0, 245, 255, 0.34)');
@@ -937,11 +1363,12 @@ function drawBaseComplex(ctx, pad, time) {
   const pulse = 0.65 + Math.sin(time * 3.2) * 0.35;
   const blink = Math.sin(time * 5.2) > 0;
 
-  // --- 1. LEFT SIDE: Grand Command Bio-Dome with Golden Ribs & Spire Beacon ---
+  // --- 1. LEFT SIDE: Grand Command Bio-Dome with Golden Ribs & Spire Beacon (50% larger) ---
   ctx.save();
-  const domeCx = pad.leftPx - 16;
+  const domeCx = pad.leftPx - 25;
   const domeY = pad.y + 1;
   ctx.translate(domeCx, domeY);
+  ctx.scale(1.5, 1.5);
 
   // Lush emerald-cyan atmospheric halo
   const halo = ctx.createRadialGradient(0, -8, 2, 0, -8, 26);

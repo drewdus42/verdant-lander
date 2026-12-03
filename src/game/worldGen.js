@@ -414,6 +414,25 @@ export function generateSector(sectorNum, seedInput) {
     carveFlatCavern(hx, fy - 8, 12 + rand() * 5, 9 + rand() * 2, 0.9);
   }
 
+  // Smaller side-passage alcoves branching diagonally off the main vertical sinkhole shafts
+  for (const sh of shafts) {
+    const dirs = rand() < 0.5 ? [-1, 1] : [1, -1];
+    const branchCount = rand() < 0.7 ? 2 : 1;
+    for (let b = 0; b < branchCount; b++) {
+      const dir = dirs[b];
+      const t = 0.38 + b * 0.2 + rand() * 0.14;
+      const startX = Math.round(sh.x + (sh.bottomX - sh.x) * t);
+      const startY = Math.round(sh.topY + (sh.bottomY - sh.topY) * t);
+      const reach = 15 + rand() * 9;
+      const endX = Math.max(inlandMin + 12, Math.min(cols - 1 - inlandMin - 12, Math.round(startX + dir * reach)));
+      if (Math.abs(endX - startX) < 11) continue;
+      const surfAtEnd = surfaceY[endX] || 44;
+      const endY = Math.max(surfAtEnd + 14, Math.min(rows - 14, Math.round(startY + 4 + rand() * 7)));
+      carveTunnel(startX, startY, endX, endY, 3.4, 3.2);
+      carveFlatCavern(endX, endY, 6.2 + rand() * 2.2, 5.2 + rand() * 1.4, 0.5);
+    }
+  }
+
   // Stylize Cave Floors cleanly (no blocky crystal squares on cave walls!)
   for (let x = 24; x < cols - 24; x++) {
     for (let y = 55; y < rows - 2; y++) {
@@ -447,12 +466,12 @@ export function generateSector(sectorNum, seedInput) {
       domeSide = leftSupport >= rightSupport ? -1 : 1;
     }
 
-    const shelfLeft = domeSide === -1 ? leftX - 4 : leftX - 1;
-    const shelfRight = domeSide === 1 ? rightX + 4 : rightX + 1;
+    const shelfLeft = isBase ? leftX - 6 : (domeSide === -1 ? leftX - 5 : leftX - 1);
+    const shelfRight = isBase ? rightX + 4 : (domeSide === 1 ? rightX + 5 : rightX + 1);
 
-    // Clear generous landing space above pad & dome shelf
+    // Clear generous landing space above pad & 1.5x dome shelf
     for (let x = shelfLeft; x <= shelfRight; x++) {
-      const clearH = x >= leftX - 1 && x <= rightX + 1 ? 11 : 6;
+      const clearH = x >= leftX - 1 && x <= rightX + 1 ? 11 : 8;
       for (let y = targetY - clearH; y < targetY; y++) {
         if (y >= 4) set(x, y, TILE.AIR);
       }
@@ -751,6 +770,79 @@ export function generateSector(sectorNum, seedInput) {
   };
 
   dissolveTinyChunks();
+
+  // Eliminate tight vertical air slits (<= 4 tiles) and thin floating rock overhangs (<= 3 tiles)
+  const inPadProtectedZone = (tx, ty) =>
+    pads.some(
+      (p) =>
+        tx >= (p.shelfLeft ?? p.tileX - 3) - 2 &&
+        tx <= (p.shelfRight ?? p.tileX + p.tileW + 2) + 2 &&
+        ty >= p.tileY - 8 &&
+        ty <= p.tileY + 2
+    );
+
+  for (let x = 12; x < cols - 12; x++) {
+    // 1. Remove thin rock shelves (1-3 tiles thick) with open air both above and below
+    let y = 26;
+    while (y < rows - 2) {
+      if (get(x, y) !== TILE.AIR) {
+        const sTop = y;
+        while (y < rows - 2 && get(x, y) !== TILE.AIR) y++;
+        const sBot = y; // exclusive
+        const aboveAir = get(x, sTop - 1) === TILE.AIR;
+        const belowAir = get(x, sBot) === TILE.AIR;
+        if (aboveAir && belowAir && sBot - sTop <= 3) {
+          let touchesPad = false;
+          for (let sy = sTop; sy < sBot; sy++) {
+            if (get(x, sy) === TILE.PAD || inPadProtectedZone(x, sy)) {
+              touchesPad = true;
+              break;
+            }
+          }
+          if (!touchesPad) {
+            for (let sy = sTop; sy < sBot; sy++) set(x, sy, TILE.AIR);
+          }
+        }
+      } else {
+        y++;
+      }
+    }
+
+    // 2. Fill narrow vertical air slits (1-4 tiles tall) trapped between solid rock above and below
+    y = 26;
+    while (y < rows - 2) {
+      if (get(x, y) === TILE.AIR) {
+        const aTop = y;
+        while (y < rows - 2 && get(x, y) === TILE.AIR) y++;
+        const aBot = y; // exclusive
+        const aboveSolid = get(x, aTop - 1) !== TILE.AIR;
+        const belowSolid = get(x, aBot) !== TILE.AIR;
+        if (aboveSolid && belowSolid && aBot - aTop <= 4) {
+          let touchesPad = false;
+          for (let ay = aTop; ay < aBot; ay++) {
+            if (inPadProtectedZone(x, ay)) {
+              touchesPad = true;
+              break;
+            }
+          }
+          if (!touchesPad) {
+            for (let ay = aTop; ay < aBot; ay++) set(x, ay, TILE.CAVE_ROCK);
+          }
+        }
+      } else {
+        y++;
+      }
+    }
+
+    // Refresh cave floor caps after cleanup
+    for (let cy = 55; cy < rows - 2; cy++) {
+      if (get(x, cy) === TILE.CAVE_ROCK && (get(x, cy - 1) === TILE.AIR || get(x, cy - 2) === TILE.AIR)) {
+        set(x, cy, TILE.CAVE_FLOOR);
+      } else if (get(x, cy) === TILE.CAVE_FLOOR && get(x, cy - 1) !== TILE.AIR && get(x, cy - 2) !== TILE.AIR) {
+        set(x, cy, TILE.CAVE_ROCK);
+      }
+    }
+  }
 
   // 5.5. Algorithmic Water: contained ponds are built first, then waterfalls are derived from
   //      real terrain above them (cave ceilings / cliff lips). No free-floating springs or flood sheets.
@@ -1201,10 +1293,10 @@ export function generateSector(sectorNum, seedInput) {
   const inAnyPond = (tx, ty) =>
     getWater(tx, ty) > 0 || getWater(tx, ty - 1) > 0 || getWater(tx, ty + 1) > 0;
 
-  // Vary specimens: most are ordinary, a few are saplings, a few are giants.
+  // Vary specimens: keep minimum size at 0.74, with wider upper range for tall/giant trees.
   const treeScale = () => {
-    const base = 0.74 + rand() * 0.54;
-    return rand() < 0.14 ? base + 0.34 : base;
+    const base = 0.74 + rand() * 0.86;
+    return rand() < 0.18 ? base + 0.45 : base;
   };
 
   // Surface trees, bushes, AND coastal Synthwave Palm Trees along both beaches!
@@ -1219,12 +1311,12 @@ export function generateSector(sectorNum, seedInput) {
     if (groundTile === TILE.BEACH) {
       // Place swaying synthwave palm trees along both sandy coasts!
       const isLeftBeach = x < cols / 2;
-      if (rand() < 0.22) {
+      if (rand() < 0.11) {
         props.push({
           type: isLeftBeach ? 'palm_left' : 'palm_right',
           x: x * TILE_SIZE,
           y: y * TILE_SIZE,
-          scale: 0.66 + rand() * 0.84,
+          scale: 0.74 + rand() * 1.05,
           wide: 0.92 + rand() * 0.18,
           flip: rand() < 0.5
         });
@@ -1235,7 +1327,7 @@ export function generateSector(sectorNum, seedInput) {
 
     if (groundTile !== TILE.SURFACE_ROCK) continue;
     const r = rand();
-    if (r < 0.30) {
+    if (r < 0.10) {
       const scale = treeScale();
       props.push({
         type: 'tree_large',
@@ -1246,8 +1338,8 @@ export function generateSector(sectorNum, seedInput) {
         flip: rand() < 0.5
       });
       x += Math.round(2 * scale);
-    } else if (r < 0.56) {
-      const scale = treeScale() * 0.94;
+    } else if (r < 0.18) {
+      const scale = treeScale();
       props.push({
         type: 'tree_tall',
         x: x * TILE_SIZE,
@@ -1257,12 +1349,46 @@ export function generateSector(sectorNum, seedInput) {
         flip: rand() < 0.5
       });
       x += Math.round(1 * scale);
-    } else if (r < 0.86) {
+    } else if (r < 0.25) {
+      const scale = treeScale();
+      props.push({
+        type: 'tree_pine',
+        x: x * TILE_SIZE,
+        y: y * TILE_SIZE,
+        scale,
+        wide: 0.9 + rand() * 0.2,
+        flip: rand() < 0.5
+      });
+      x += Math.round(1.5 * scale);
+    } else if (r < 0.30) {
+      const scale = treeScale();
+      props.push({
+        type: 'tree_forked',
+        x: x * TILE_SIZE,
+        y: y * TILE_SIZE,
+        scale,
+        wide: 0.95 + rand() * 0.2,
+        flip: rand() < 0.5
+      });
+      x += Math.round(1.5 * scale);
+    } else if (r < 0.345) {
+      const scale = treeScale();
+      props.push({
+        type: 'tree_blossom',
+        x: x * TILE_SIZE,
+        y: y * TILE_SIZE,
+        scale,
+        wide: 0.9 + rand() * 0.22,
+        flip: rand() < 0.5
+      });
+      x += Math.round(1.5 * scale);
+    } else if (r < 0.56) {
       props.push({
         type: 'bush',
         x: x * TILE_SIZE,
         y: y * TILE_SIZE,
-        flip: rand() < 0.5
+        flip: rand() < 0.5,
+        berries: rand() < 0.45 ? (rand() < 0.55 ? '#ff3864' : '#ffcf54') : null
       });
     }
   }
@@ -1408,7 +1534,7 @@ export function generateSector(sectorNum, seedInput) {
     return tiles[idx(x, y)];
   };
 
-  return {
+  const world = {
     sectorNum,
     seed,
     cols,
@@ -1427,6 +1553,8 @@ export function generateSector(sectorNum, seedInput) {
     waterfalls,
     caveWaterGlows,
     props,
+    skyEasterEgg: null,
+    oceanEasterEgg: null,
     skylightBeams,
     collectibles,
     shafts,
@@ -1436,4 +1564,192 @@ export function generateSector(sectorNum, seedInput) {
     getTile,
     getWater
   };
+
+  if (rand() < 0.10) {
+    spawnEasterEggOnWorld(world, rand);
+  }
+  return world;
+}
+
+export const EASTER_EGG_LABELS = {
+  enterprise: 'USS ENTERPRISE (SKY)',
+  millennium_falcon: 'MILLENNIUM FALCON (SKY)',
+  star_destroyer: 'STAR DESTROYER (SKY)',
+  tardis: 'TARDIS (SKY)',
+  serenity: 'SERENITY (SKY)',
+  rocinante: 'ROCINANTE (SKY)',
+  viper_raider: 'VIPER & RAIDER (SKY)',
+  statue_liberty: 'STATUE OF LIBERTY (BEACH)',
+  stargate: 'STARGATE (SURFACE)',
+  monolith: '2001 MONOLITH',
+  delorean: 'DELOREAN TIME MACHINE',
+  walle: 'WALL-E',
+  r2d2: 'R2-D2',
+  portal_cube: 'COMPANION CUBE & TURRET',
+  xeno_egg: 'XENOMORPH EGG (CAVE)',
+  xwing_pond: 'SUNKEN X-WING (POND)',
+  nautilus: 'NAUTILUS (OCEAN)',
+  yellow_submarine: 'YELLOW SUBMARINE (OCEAN)',
+  rapture_lighthouse: 'RAPTURE LIGHTHOUSE (OCEAN)',
+  titanic: 'SUNKEN TITANIC (OCEAN)',
+  kraken: 'KRAKEN (OCEAN)',
+  jaws_shark: 'JAWS GREAT WHITE (OCEAN)'
+};
+
+const PROP_EGG_TYPES = new Set([
+  'statue_liberty',
+  'stargate',
+  'monolith',
+  'delorean',
+  'walle',
+  'r2d2',
+  'portal_cube',
+  'xeno_egg',
+  'xwing_pond'
+]);
+
+export function spawnEasterEggOnWorld(world, randFn = Math.random, excludeType = null) {
+  if (!world) return null;
+
+  world.skyEasterEgg = null;
+  world.oceanEasterEgg = null;
+  world.props = (world.props || []).filter((p) => !PROP_EGG_TYPES.has(p.type));
+
+  const beachCandidates = [];
+  const surfaceCandidates = [];
+  const caveCandidates = [];
+  const nearPad = (tx) => (world.pads || []).some((p) => Math.abs(tx - p.tx) <= (p.halfW || 4) + 3);
+  const seaTileY = Math.round((world.seaLevelPx || 52 * TILE_SIZE) / TILE_SIZE);
+
+  for (let x = 6; x < world.cols - 6; x++) {
+    let y = 0;
+    while (y < world.rows - 1 && world.getTile(x, y) === TILE.AIR) y++;
+    if (y < seaTileY && !nearPad(x)) {
+      const inWater = world.getWater && (world.getWater(x, y) > 0 || world.getWater(x, y - 1) > 0);
+      const g = world.getTile(x, y);
+      const flatAir = world.getTile(x - 1, y - 1) === TILE.AIR && world.getTile(x + 1, y - 1) === TILE.AIR;
+      if (!inWater && flatAir) {
+        if (g === TILE.BEACH && world.getTile(x - 1, y) === TILE.BEACH && world.getTile(x + 1, y) === TILE.BEACH) {
+          beachCandidates.push({ x, y });
+        } else if (g === TILE.SURFACE_ROCK && world.getTile(x - 1, y) === TILE.SURFACE_ROCK && world.getTile(x + 1, y) === TILE.SURFACE_ROCK) {
+          surfaceCandidates.push({ x, y });
+        }
+      }
+    }
+    for (let cy = 54; cy < world.rows - 6; cy++) {
+      if (
+        world.getTile(x, cy) === TILE.CAVE_FLOOR &&
+        world.getTile(x - 1, cy) === TILE.CAVE_FLOOR &&
+        world.getTile(x + 1, cy) === TILE.CAVE_FLOOR &&
+        world.getTile(x, cy - 1) === TILE.AIR &&
+        world.getTile(x, cy - 2) === TILE.AIR &&
+        !nearPad(x) &&
+        !(world.getWater && world.getWater(x, cy - 1) > 0)
+      ) {
+        caveCandidates.push({ x, y: cy });
+      }
+    }
+  }
+
+  const pondCandidates = (world.pondRuns || []).filter((r) => r.isTop && !r.isCave && r.x1 - r.x0 >= 24);
+
+  const skyEggs = [
+    'enterprise',
+    'millennium_falcon',
+    'star_destroyer',
+    'tardis',
+    'serenity',
+    'rocinante',
+    'viper_raider'
+  ];
+  const oceanEggs = [
+    'nautilus',
+    'yellow_submarine',
+    'rapture_lighthouse',
+    'titanic',
+    'kraken',
+    'jaws_shark'
+  ];
+  const available = [...skyEggs, ...oceanEggs];
+  if (beachCandidates.length > 0) available.push('statue_liberty');
+  if (surfaceCandidates.length > 0) {
+    available.push('stargate', 'monolith', 'delorean', 'walle', 'r2d2', 'portal_cube');
+  }
+  if (caveCandidates.length > 0) {
+    available.push('xeno_egg', 'monolith', 'portal_cube');
+  }
+  if (pondCandidates.length > 0) {
+    available.push('xwing_pond');
+  }
+
+  const uniqueAvail = [...new Set(available)];
+  const pool = uniqueAvail.length > 1 && excludeType ? uniqueAvail.filter((t) => t !== excludeType) : uniqueAvail;
+  const chosen = pool[Math.floor(randFn() * pool.length)];
+
+  if (skyEggs.includes(chosen)) {
+    const dir = randFn() < 0.5 ? 1 : -1;
+    world.skyEasterEgg = {
+      type: chosen,
+      startX: randFn() * world.widthPx,
+      yFrac: 0.14 + randFn() * 0.22,
+      speed: (6 + randFn() * 6) * dir,
+      dir,
+      scale: 0.9 + randFn() * 0.3
+    };
+  } else if (oceanEggs.includes(chosen)) {
+    const leftSide = randFn() < 0.5;
+    const shorePx = (world.shorelineDist || 30) * TILE_SIZE;
+    const x = leftSide ? shorePx - 70 - randFn() * 65 : world.widthPx - shorePx + 70 + randFn() * 65;
+    const seaY = world.seaLevelPx || 52 * TILE_SIZE;
+    world.oceanEasterEgg = {
+      type: chosen,
+      x,
+      y: chosen === 'rapture_lighthouse' ? seaY + 12 : seaY + 26 + randFn() * 28,
+      dir: leftSide ? 1 : -1,
+      speed: chosen === 'nautilus' || chosen === 'yellow_submarine' || chosen === 'jaws_shark' ? (leftSide ? 9 : -9) : 0,
+      baseX: x
+    };
+  } else if (chosen === 'statue_liberty') {
+    const spot = beachCandidates[Math.floor(randFn() * beachCandidates.length)];
+    world.props.push({
+      type: 'statue_liberty',
+      x: spot.x * TILE_SIZE + TILE_SIZE * 0.5,
+      y: spot.y * TILE_SIZE,
+      flip: spot.x >= world.cols / 2
+    });
+  } else if (chosen === 'xwing_pond') {
+    const pond = pondCandidates[Math.floor(randFn() * pondCandidates.length)];
+    world.props.push({
+      type: 'xwing_pond',
+      x: (pond.x0 + pond.x1) * 0.5,
+      y: pond.y + 1.5,
+      flip: randFn() < 0.5
+    });
+  } else if (chosen === 'xeno_egg') {
+    const spot = caveCandidates[Math.floor(randFn() * caveCandidates.length)];
+    world.props.push({
+      type: 'xeno_egg',
+      x: spot.x * TILE_SIZE + TILE_SIZE * 0.5,
+      y: spot.y * TILE_SIZE,
+      flip: randFn() < 0.5
+    });
+  } else if ((chosen === 'monolith' || chosen === 'portal_cube') && caveCandidates.length > 0 && (surfaceCandidates.length === 0 || randFn() < 0.4)) {
+    const spot = caveCandidates[Math.floor(randFn() * caveCandidates.length)];
+    world.props.push({
+      type: chosen,
+      x: spot.x * TILE_SIZE + TILE_SIZE * 0.5,
+      y: spot.y * TILE_SIZE,
+      flip: randFn() < 0.5
+    });
+  } else {
+    const spot = surfaceCandidates[Math.floor(randFn() * surfaceCandidates.length)];
+    world.props.push({
+      type: chosen,
+      x: spot.x * TILE_SIZE + TILE_SIZE * 0.5,
+      y: spot.y * TILE_SIZE,
+      flip: randFn() < 0.5
+    });
+  }
+
+  return chosen;
 }
