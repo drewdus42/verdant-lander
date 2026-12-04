@@ -14,17 +14,20 @@ export function buildSprites() {
   };
 }
 
-function drawLander(ctx, chassisId, leftFlame, rightFlame, time, cargoStyle) {
+function drawLander(ctx, chassisId, leftFlame, rightFlame, time, cargoStyle, boosting = false) {
   const pulse = 0.88 + Math.sin(time * 38) * 0.12;
 
   // Determine twin thruster nozzle coordinates per chassis silhouette
   const nozzlePos = {
     sparrow: [-4.8, 4.8, 3.6],
-    dart: [-4.2, 4.2, 3.4],
-    mantis: [-7.0, 7.0, 1.4],
-    saucer: [-4.6, 4.6, 3.0],
-    crab: [-5.8, 5.8, 3.6],
-    valkyrie: [-5.2, 5.2, 4.0]
+    dart: [-8.2, 8.2, 4.4],
+    mantis: [-6.4, 6.4, 4.8],
+    saucer: [-6.2, 6.2, 4.4],
+    crab: [-6.8, 6.8, 4.8],
+    valkyrie: [-4.6, 4.6, 3.0],
+    spectral: [-5.8, 5.8, 4.4],
+    tarantula: [-6.4, 6.4, 4.4],
+    phantasm: [-6.0, 6.0, 4.4]
   }[chassisId] || [-4.8, 4.8, 3.6];
 
   // 1. Twin Cyan-to-Teal Gradient Thruster Plumes
@@ -35,19 +38,32 @@ function drawLander(ctx, chassisId, leftFlame, rightFlame, time, cargoStyle) {
 
     ctx.save();
     const glow = ctx.createRadialGradient(nx, ny + len * 0.35, 0.5, nx, ny + len * 0.35, len * 1.25);
-    glow.addColorStop(0, 'rgba(0, 245, 255, 0.58)');
-    glow.addColorStop(0.55, 'rgba(0, 196, 167, 0.25)');
-    glow.addColorStop(1, 'rgba(0, 140, 138, 0)');
+    if (boosting) {
+      glow.addColorStop(0, 'rgba(255, 145, 40, 0.68)');
+      glow.addColorStop(0.55, 'rgba(255, 90, 24, 0.32)');
+      glow.addColorStop(1, 'rgba(255, 50, 10, 0)');
+    } else {
+      glow.addColorStop(0, 'rgba(0, 245, 255, 0.58)');
+      glow.addColorStop(0.55, 'rgba(0, 196, 167, 0.25)');
+      glow.addColorStop(1, 'rgba(0, 140, 138, 0)');
+    }
     ctx.fillStyle = glow;
     ctx.beginPath();
     ctx.arc(nx, ny + len * 0.35, len * 1.25, 0, Math.PI * 2);
     ctx.fill();
 
     const fg = ctx.createLinearGradient(nx, ny, nx, ny + len);
-    fg.addColorStop(0, '#e8ffff');
-    fg.addColorStop(0.32, '#00f5ff');
-    fg.addColorStop(0.72, '#00c9a7');
-    fg.addColorStop(1, 'rgba(0, 135, 130, 0.14)');
+    if (boosting) {
+      fg.addColorStop(0, '#fff7c2');
+      fg.addColorStop(0.3, '#ff9d3b');
+      fg.addColorStop(0.72, '#ff5924');
+      fg.addColorStop(1, 'rgba(220, 45, 15, 0.14)');
+    } else {
+      fg.addColorStop(0, '#e8ffff');
+      fg.addColorStop(0.32, '#00f5ff');
+      fg.addColorStop(0.72, '#00c9a7');
+      fg.addColorStop(1, 'rgba(0, 135, 130, 0.14)');
+    }
     ctx.fillStyle = fg;
     ctx.beginPath();
     ctx.moveTo(nx - w * 0.55, ny);
@@ -56,7 +72,7 @@ function drawLander(ctx, chassisId, leftFlame, rightFlame, time, cargoStyle) {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#e8ffff';
+    ctx.fillStyle = boosting ? '#fff7c2' : '#e8ffff';
     ctx.beginPath();
     ctx.moveTo(nx - w * 0.26, ny);
     ctx.quadraticCurveTo(nx, ny + len * 0.55, nx + w * 0.26, ny);
@@ -84,6 +100,10 @@ function drawLander(ctx, chassisId, leftFlame, rightFlame, time, cargoStyle) {
   }
 
   // 3. Dispatch to each chassis's bespoke high-DPI vector illustration!
+  if (chassisId === 'dart') {
+    drawDartValkyriePrimeChassis(ctx, time);
+    return;
+  }
   if (chassisId === 'mantis') {
     drawMantisChassis(ctx, time);
     return;
@@ -98,6 +118,18 @@ function drawLander(ctx, chassisId, leftFlame, rightFlame, time, cargoStyle) {
   }
   if (chassisId === 'valkyrie') {
     drawValkyrieChassis(ctx, time);
+    return;
+  }
+  if (chassisId === 'spectral') {
+    drawSpectralChassis(ctx, time);
+    return;
+  }
+  if (chassisId === 'tarantula') {
+    drawTarantulaChassis(ctx, time);
+    return;
+  }
+  if (chassisId === 'phantasm') {
+    drawPhantasmChassis(ctx, time);
     return;
   }
 
@@ -257,96 +289,374 @@ function drawLander(ctx, chassisId, leftFlame, rightFlame, time, cargoStyle) {
 }
 
 // MK-4 NEON MANTIS — Twin-boom gull-wing acrobat with suspended bubble cockpit & tall insectoid shock legs
-function drawMantisChassis(ctx, time) {
-  // Tall angled mantis shock-absorber legs
-  ctx.strokeStyle = '#2d4b6e';
-  ctx.lineWidth = 1.3;
-  ctx.lineCap = 'round';
+// MK-3 CENTURION — Armored assault dropship with crimson crest plume, shoulder pauldrons & hydraulic struts
+function drawMantisChassis(ctx) {
+  ctx.save();
   ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Hydraulic piston legs + footpads at y=7.8
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.moveTo(-6.2, 0.4);
-  ctx.lineTo(-10.2, 3.2);
-  ctx.lineTo(-8.4, 8.0);
-  ctx.moveTo(6.2, 0.4);
-  ctx.lineTo(10.2, 3.2);
-  ctx.lineTo(8.4, 8.0);
+  ctx.moveTo(-4.8, 3.0);
+  ctx.lineTo(-8.5, 5.6);
+  ctx.lineTo(-10.0, 7.8);
+  ctx.moveTo(4.8, 3.0);
+  ctx.lineTo(8.5, 5.6);
+  ctx.lineTo(10.0, 7.8);
   ctx.stroke();
-
-  // Glowing lime foot pads
-  ctx.fillStyle = '#00ffaa';
-  roundRect(ctx, -10.0, 7.3, 3.2, 1.4, 0.7);
-  ctx.fill();
-  roundRect(ctx, 6.8, 7.3, 3.2, 1.4, 0.7);
-  ctx.fill();
-
-  // Swept upper gull-wing spars
-  const wingGrad = ctx.createLinearGradient(-11, -7, 11, 2);
-  wingGrad.addColorStop(0, '#00f5ff');
-  wingGrad.addColorStop(0.5, '#6a26c9');
-  wingGrad.addColorStop(1, '#ff2e97');
-  ctx.strokeStyle = wingGrad;
-  ctx.lineWidth = 2.0;
-  ctx.beginPath();
-  ctx.moveTo(-9.6, -5.8);
-  ctx.lineTo(-6.4, -7.8);
-  ctx.lineTo(-3.2, -3.2);
-  ctx.lineTo(3.2, -3.2);
-  ctx.lineTo(6.4, -7.8);
-  ctx.lineTo(9.6, -5.8);
-  ctx.stroke();
-
-  // Twin outboard engine nacelles
-  for (const sx of [-7.0, 7.0]) {
-    ctx.fillStyle = '#251047';
-    ctx.strokeStyle = '#00ffaa';
-    ctx.lineWidth = 0.75;
-    roundRect(ctx, sx - 2.0, -4.6, 4.0, 6.2, 1.4);
-    ctx.fill();
-    ctx.stroke();
-    // Glowing intake ring
-    ctx.fillStyle = '#ff2e97';
-    ctx.fillRect(sx - 1.2, -3.8, 2.4, 1.1);
-  }
-
-  // Central suspended teardrop bubble cockpit
-  const podGrad = ctx.createRadialGradient(-1.5, -3.5, 0.8, 0, -1.5, 5.8);
-  podGrad.addColorStop(0, '#f0fffc');
-  podGrad.addColorStop(0.35, '#00ffaa');
-  podGrad.addColorStop(0.75, '#008c8c');
-  podGrad.addColorStop(1, '#1c0e42');
-  ctx.fillStyle = podGrad;
-  ctx.strokeStyle = '#120626';
-  ctx.lineWidth = 0.85;
-  ctx.beginPath();
-  ctx.ellipse(0, -1.2, 4.4, 4.8, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Specular bubble reflection
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx.beginPath();
-  ctx.ellipse(-1.4, -3.2, 1.4, 1.0, -0.45, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Antenna feelers with blinking tips
-  const blink = Math.sin(time * 8) > 0;
-  ctx.strokeStyle = '#00f5ff';
+  ctx.strokeStyle = '#94a3b8';
   ctx.lineWidth = 0.7;
   ctx.beginPath();
-  ctx.moveTo(-1.8, -5.6);
-  ctx.lineTo(-3.4, -9.2);
-  ctx.moveTo(1.8, -5.6);
-  ctx.lineTo(3.4, -9.2);
+  ctx.moveTo(-3.0, 4.0);
+  ctx.lineTo(-8.5, 5.6);
+  ctx.moveTo(3.0, 4.0);
+  ctx.lineTo(8.5, 5.6);
   ctx.stroke();
-  ctx.fillStyle = blink ? '#ff2e97' : '#00f5ff';
+  ctx.fillStyle = '#00f5ff';
+  ctx.fillRect(-11.8, 7.1, 3.6, 1.3);
+  ctx.fillRect(8.2, 7.1, 3.6, 1.3);
+
+  // Twin engine bells
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = '#0f0722';
+  ctx.lineWidth = 0.6;
+  for (const nx of [-6.4, 6.4]) {
+    ctx.beginPath();
+    ctx.moveTo(nx - 1.4, 2.6);
+    ctx.lineTo(nx + 1.4, 2.6);
+    ctx.lineTo(nx + 2.0, 4.8);
+    ctx.lineTo(nx - 2.0, 4.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Crimson crest plume on top
+  ctx.fillStyle = '#ef4444';
+  ctx.strokeStyle = '#0f0722';
+  ctx.lineWidth = 0.7;
   ctx.beginPath();
-  ctx.arc(-3.4, -9.2, 0.85, 0, Math.PI * 2);
-  ctx.arc(3.4, -9.2, 0.85, 0, Math.PI * 2);
+  ctx.moveTo(-2.2, -7.0);
+  ctx.quadraticCurveTo(0, -12.4, 2.2, -7.0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Shoulder pauldrons with gold trim
+  for (const sx of [-7.5, 4.3]) {
+    ctx.fillStyle = '#94a3b8';
+    roundRect(ctx, sx, -4.5, 3.2, 6.6, 1.2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(sx + 0.4, -2.5, 2.4, 1.0);
+  }
+
+  // Armored torso, cyan visor & crimson chestplate
+  ctx.fillStyle = '#e2e8f0';
+  roundRect(ctx, -5.0, -7.0, 10.0, 11.0, 2.2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(-3.6, -4.6, 7.2, 2.5);
+  ctx.fillStyle = '#00f5ff';
+  ctx.fillRect(-3.0, -3.9, 6.0, 1.2);
+  ctx.fillStyle = '#ef4444';
+  ctx.fillRect(-2.4, -0.5, 4.8, 3.0);
+  ctx.restore();
+}
+
+// MK-4 STINGRAY (MK-63) — Cobalt-and-silver delta flying wing with cyan leading-edge strips & tri-skids
+function drawSaucerChassis(ctx, time) {
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Folding hydraulic landing struts
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(-4.2, 3.0);
+  ctx.lineTo(-7.2, 6.2);
+  ctx.lineTo(-8.6, 7.6);
+  ctx.moveTo(4.2, 3.0);
+  ctx.lineTo(7.2, 6.2);
+  ctx.lineTo(8.6, 7.6);
+  ctx.stroke();
+
+  ctx.fillStyle = '#00f5ff';
+  roundRect(ctx, -10.2, 7.0, 3.2, 1.3, 0.5);
+  ctx.fill();
+  roundRect(ctx, 7.0, 7.0, 3.2, 1.3, 0.5);
+  ctx.fill();
+
+  // Twin rear thruster nozzles
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = '#14082b';
+  ctx.lineWidth = 0.65;
+  for (const nx of [-6.2, 6.2]) {
+    ctx.beginPath();
+    ctx.moveTo(nx - 1.25, 2.4);
+    ctx.lineTo(nx + 1.25, 2.4);
+    ctx.lineTo(nx + 1.8, 4.4);
+    ctx.lineTo(nx - 1.8, 4.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Swept cobalt & silver delta wing
+  const wingGrad = ctx.createLinearGradient(0, -9.4, 0, 4.2);
+  wingGrad.addColorStop(0, '#38bdf8');
+  wingGrad.addColorStop(0.45, '#1d4ed8');
+  wingGrad.addColorStop(1, '#1e1b4b');
+  ctx.fillStyle = wingGrad;
+  ctx.strokeStyle = '#0f0722';
+  ctx.lineWidth = 0.75;
+  ctx.beginPath();
+  ctx.moveTo(0, -9.4);
+  ctx.lineTo(12.6, 1.4);
+  ctx.lineTo(11.6, 4.2);
+  ctx.lineTo(4.2, 3.6);
+  ctx.lineTo(-4.2, 3.6);
+  ctx.lineTo(-11.6, 4.2);
+  ctx.lineTo(-12.6, 1.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Recessed twin intakes
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(-5.8, 0.4, 2.2, 2.4);
+  ctx.fillRect(3.6, 0.4, 2.2, 2.4);
+
+  // Cyan leading-edge strips (with subtle pulse)
+  const edgeAlpha = 0.78 + Math.sin(time * 5) * 0.22;
+  ctx.strokeStyle = `rgba(0, 245, 255, ${edgeAlpha.toFixed(2)})`;
+  ctx.lineWidth = 0.95;
+  ctx.beginPath();
+  ctx.moveTo(-11.4, 0.6);
+  ctx.lineTo(0, -8.8);
+  ctx.lineTo(11.4, 0.6);
+  ctx.stroke();
+
+  // Silver canopy spine & glowing cockpit
+  ctx.fillStyle = '#cbd5e1';
+  ctx.strokeStyle = '#0f0722';
+  ctx.lineWidth = 0.65;
+  ctx.beginPath();
+  ctx.ellipse(0, -2.0, 2.8, 5.0, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#00f5ff';
+  ctx.beginPath();
+  ctx.ellipse(0, -3.4, 1.7, 2.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.beginPath();
+  ctx.ellipse(-0.5, -4.2, 0.55, 0.9, -0.3, 0, Math.PI * 2);
   ctx.fill();
 }
 
-// MK-5 SOLAR SAUCER — Retro-synth flying saucer with glowing cyan dome cupola & rotating chase lights
-function drawSaucerChassis(ctx, time) {
+// MK-6 ORBITAL CRAB — Heavy deep-cave mining rig with twin grapple claws & roll-cage frame
+// MK-2 VALKYRIE PRIME — Gull-wing dropship with spherical cryo-tanks, recessed glass canopy & hydraulic struts
+function drawDartValkyriePrimeChassis(ctx) {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Hydraulic legs + piston struts
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-4.5, 2.5);
+  ctx.lineTo(-8.2, 5.4);
+  ctx.lineTo(-9.6, 7.8);
+  ctx.moveTo(4.5, 2.5);
+  ctx.lineTo(8.2, 5.4);
+  ctx.lineTo(9.6, 7.8);
+  ctx.stroke();
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  ctx.moveTo(-2.8, 3.6);
+  ctx.lineTo(-8.2, 5.4);
+  ctx.moveTo(2.8, 3.6);
+  ctx.lineTo(8.2, 5.4);
+  ctx.stroke();
+  ctx.fillStyle = '#00f5ff';
+  ctx.fillRect(-11.4, 7.1, 3.6, 1.3);
+  ctx.fillRect(7.8, 7.1, 3.6, 1.3);
+
+  // Twin engine bells
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = '#0f0722';
+  ctx.lineWidth = 0.6;
+  for (const nx of [-8.2, 8.2]) {
+    ctx.beginPath();
+    ctx.moveTo(nx - 1.4, 2.2);
+    ctx.lineTo(nx + 1.4, 2.2);
+    ctx.lineTo(nx + 2.0, 4.4);
+    ctx.lineTo(nx - 2.0, 4.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Gull-wing nacelle arms
+  ctx.fillStyle = '#64748b';
+  ctx.strokeStyle = '#0f0722';
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  ctx.moveTo(-4, -3);
+  ctx.lineTo(-10.2, -1);
+  ctx.lineTo(-10.2, 2.6);
+  ctx.lineTo(-4, 2.4);
+  ctx.moveTo(4, -3);
+  ctx.lineTo(10.2, -1);
+  ctx.lineTo(10.2, 2.6);
+  ctx.lineTo(4, 2.4);
+  ctx.fill();
+  ctx.stroke();
+
+  // Twin spherical cryo-tanks
+  for (const tx of [-5.2, 5.2]) {
+    const tg = ctx.createRadialGradient(tx - 0.8, 0.2, 0.3, tx, 1, 2.5);
+    tg.addColorStop(0, '#ffffff');
+    tg.addColorStop(0.5, '#38bdf8');
+    tg.addColorStop(1, '#1e3a8a');
+    ctx.fillStyle = tg;
+    ctx.beginPath();
+    ctx.arc(tx, 1, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Main armored fuselage & magenta trim
+  ctx.fillStyle = '#e2e8f0';
+  ctx.beginPath();
+  ctx.moveTo(0, -10.2);
+  ctx.lineTo(4.5, -4.4);
+  ctx.lineTo(4.5, 4.0);
+  ctx.lineTo(-4.5, 4.0);
+  ctx.lineTo(-4.5, -4.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ff2e97';
+  ctx.fillRect(-3.8, -0.5, 7.6, 1.4);
+
+  // Recessed glass canopy
+  const cg = ctx.createLinearGradient(-2.5, -7, 2.5, -2);
+  cg.addColorStop(0, '#e0ffff');
+  cg.addColorStop(0.5, '#00f5ff');
+  cg.addColorStop(1, '#0284c7');
+  ctx.fillStyle = cg;
+  ctx.beginPath();
+  ctx.moveTo(0, -8.0);
+  ctx.lineTo(2.7, -4.0);
+  ctx.lineTo(2.1, -1.8);
+  ctx.lineTo(-2.1, -1.8);
+  ctx.lineTo(-2.7, -4.0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+// MK-5 GOLIATH RIG — Industrial deep-core miner with radiator fins, winch drum, dual floodlights & hydraulic legs
+function drawCrabChassis(ctx) {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Articulated amber hydraulic piston legs
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 1.45;
+  ctx.beginPath();
+  ctx.moveTo(-5.8, 3.2);
+  ctx.lineTo(-9.5, 5.6);
+  ctx.lineTo(-10.4, 7.8);
+  ctx.moveTo(5.8, 3.2);
+  ctx.lineTo(9.5, 5.6);
+  ctx.lineTo(10.4, 7.8);
+  ctx.stroke();
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  ctx.moveTo(-3.8, 4.2);
+  ctx.lineTo(-9.5, 5.6);
+  ctx.moveTo(3.8, 4.2);
+  ctx.lineTo(9.5, 5.6);
+  ctx.stroke();
+  ctx.fillStyle = '#00f5ff';
+  ctx.fillRect(-12.2, 7.1, 3.8, 1.4);
+  ctx.fillRect(8.4, 7.1, 3.8, 1.4);
+
+  // Twin engine bells
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = '#0f0722';
+  ctx.lineWidth = 0.6;
+  for (const nx of [-6.8, 6.8]) {
+    ctx.beginPath();
+    ctx.moveTo(nx - 1.5, 2.8);
+    ctx.lineTo(nx + 1.5, 2.8);
+    ctx.lineTo(nx + 2.1, 4.8);
+    ctx.lineTo(nx - 2.1, 4.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Radiator fins on left & right shoulders
+  ctx.strokeStyle = '#0f0722';
+  ctx.lineWidth = 0.65;
+  for (const rx of [-8.4, 6.2]) {
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(rx, -5.6, 2.2, 6.6);
+    ctx.strokeRect(rx, -5.6, 2.2, 6.6);
+    ctx.fillStyle = '#ff6d2e';
+    ctx.fillRect(rx + 0.4, -4.4, 1.4, 0.8);
+    ctx.fillRect(rx + 0.4, -2.4, 1.4, 0.8);
+  }
+
+  // Heavy industrial armored body
+  ctx.fillStyle = '#d97706';
+  roundRect(ctx, -7.2, -5.2, 14.4, 9.0, 1.4);
+  ctx.fill();
+  ctx.stroke();
+
+  // Exposed winch drum in center belly
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(-3.6, 1.6, 7.2, 3.0);
+  ctx.strokeRect(-3.6, 1.6, 7.2, 3.0);
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 0.6;
+  for (let wx = -2.8; wx <= 2.8; wx += 1.4) {
+    ctx.beginPath();
+    ctx.moveTo(wx, 1.6);
+    ctx.lineTo(wx, 4.6);
+    ctx.stroke();
+  }
+
+  // Armored cyan visor & dual brow floodlights
+  ctx.fillStyle = '#00f5ff';
+  ctx.strokeStyle = '#0f0722';
+  ctx.lineWidth = 0.7;
+  ctx.fillRect(-4.2, -3.5, 8.4, 2.5);
+  ctx.strokeRect(-4.2, -3.5, 8.4, 2.5);
+  ctx.fillStyle = '#fff59d';
+  ctx.beginPath();
+  ctx.arc(-5.8, -4.2, 1.2, 0, Math.PI * 2);
+  ctx.arc(5.8, -4.2, 1.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+// MK-6 SOLAR SAUCER — Retro-synth flying saucer with glowing cyan dome cupola & rotating chase lights
+function drawValkyrieChassis(ctx, time) {
   // Sleek tripod landing legs
   ctx.strokeStyle = '#5c4296';
   ctx.lineWidth = 1.3;
@@ -424,176 +734,217 @@ function drawSaucerChassis(ctx, time) {
   ctx.fill();
 }
 
-// MK-6 ORBITAL CRAB — Heavy deep-cave mining rig with twin grapple claws & roll-cage frame
-function drawCrabChassis(ctx, time) {
-  // Heavy hydraulic piston legs
-  ctx.strokeStyle = '#524075';
-  ctx.lineWidth = 1.9;
+// MK-7 SPECTRAL (MK-84) — Translucent neon-mint phased stealth hull with glowing spectral ribcage core
+function drawSpectralChassis(ctx, time) {
+  ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
+
+  // Slim phase-alloy landing struts
+  ctx.strokeStyle = '#2dd4bf';
+  ctx.lineWidth = 1.3;
   ctx.beginPath();
-  ctx.moveTo(-6.2, 2.2);
-  ctx.lineTo(-8.8, 7.6);
-  ctx.moveTo(6.2, 2.2);
-  ctx.lineTo(8.8, 7.6);
+  ctx.moveTo(-4.2, 3.0);
+  ctx.lineTo(-7.2, 6.2);
+  ctx.lineTo(-8.4, 7.6);
+  ctx.moveTo(4.2, 3.0);
+  ctx.lineTo(7.2, 6.2);
+  ctx.lineTo(8.4, 7.6);
   ctx.stroke();
 
-  ctx.fillStyle = '#ff9d3b';
-  roundRect(ctx, -10.8, 6.8, 4.0, 1.8, 0.7);
+  ctx.fillStyle = '#00ffaa';
+  roundRect(ctx, -10.0, 7.0, 3.2, 1.3, 0.5);
   ctx.fill();
-  roundRect(ctx, 6.8, 6.8, 4.0, 1.8, 0.7);
+  roundRect(ctx, 6.8, 7.0, 3.2, 1.3, 0.5);
   ctx.fill();
 
-  // Twin curved hydraulic salvage grapple claws on left & right!
-  const pinch = Math.sin(time * 3.5) * 0.45;
-  ctx.strokeStyle = '#ffcf54';
-  ctx.lineWidth = 1.5;
-  ctx.lineCap = 'round';
+  // Twin stealth thruster nozzles
+  ctx.fillStyle = '#1e293b';
+  ctx.strokeStyle = '#00ffaa';
+  ctx.lineWidth = 0.6;
+  for (const nx of [-5.8, 5.8]) {
+    ctx.beginPath();
+    ctx.moveTo(nx - 1.2, 2.4);
+    ctx.lineTo(nx + 1.2, 2.4);
+    ctx.lineTo(nx + 1.7, 4.4);
+    ctx.lineTo(nx - 1.7, 4.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Translucent neon-mint phased stealth hull
+  const ghost = 0.28 + 0.14 * Math.sin(time * 4.5);
+  ctx.fillStyle = `rgba(0, 255, 170, ${ghost.toFixed(2)})`;
+  ctx.strokeStyle = '#00ffaa';
+  ctx.lineWidth = 0.95;
   ctx.beginPath();
-  // Left pincer
-  ctx.moveTo(-7.8, -0.8);
-  ctx.quadraticCurveTo(-11.8, -1.8, -11.4, 2.2 + pinch);
-  ctx.moveTo(-7.8, 1.4);
-  ctx.quadraticCurveTo(-10.8, 3.0, -9.6, 3.8 - pinch);
-  // Right pincer
-  ctx.moveTo(7.8, -0.8);
-  ctx.quadraticCurveTo(11.8, -1.8, 11.4, 2.2 + pinch);
-  ctx.moveTo(7.8, 1.4);
-  ctx.quadraticCurveTo(10.8, 3.0, 9.6, 3.8 - pinch);
+  ctx.moveTo(0, -10.8);
+  ctx.lineTo(10.8, 0.2);
+  ctx.lineTo(5.4, 4.4);
+  ctx.lineTo(-5.4, 4.4);
+  ctx.lineTo(-10.8, 0.2);
+  ctx.closePath();
+  ctx.fill();
   ctx.stroke();
 
-  // Twin heavy thrusters
-  ctx.fillStyle = '#1b0f36';
-  for (const sx of [-5.8, 5.8]) {
-    roundRect(ctx, sx - 2.0, 1.6, 4.0, 2.6, 0.8);
+  // Inner phase-indigo core silhouette
+  ctx.fillStyle = 'rgba(30, 27, 75, 0.55)';
+  ctx.beginPath();
+  ctx.moveTo(0, -8.2);
+  ctx.lineTo(5.2, -0.4);
+  ctx.lineTo(3.4, 3.4);
+  ctx.lineTo(-3.4, 3.4);
+  ctx.lineTo(-5.2, -0.4);
+  ctx.closePath();
+  ctx.fill();
+
+  // Glowing spectral ribcage core
+  ctx.strokeStyle = '#e0f2fe';
+  ctx.lineWidth = 0.95;
+  ctx.beginPath();
+  ctx.moveTo(0, -6.4);
+  ctx.lineTo(0, 2.6);
+  ctx.stroke();
+  for (let ry = -4.2; ry <= 0.8; ry += 2.2) {
+    ctx.beginPath();
+    ctx.moveTo(-2.8, ry);
+    ctx.lineTo(2.8, ry);
+    ctx.stroke();
+  }
+}
+
+// MK-8 TARANTULA (MK-142) — Charcoal-and-amber arachnid lander with four articulated shock legs & cluster crimson eyes
+function drawTarantulaChassis(ctx) {
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Four articulated spider shock legs (footpads aligned at y = 7.0..8.3)
+  const legs = [
+    [-4.8, 1.0, -9.6, 3.2, -10.8, 7.6, '#44403c'],
+    [4.8, 1.0, 9.6, 3.2, 10.8, 7.6, '#44403c'],
+    [-3.6, 2.6, -6.2, 5.2, -7.0, 7.6, '#78716c'],
+    [3.6, 2.6, 6.2, 5.2, 7.0, 7.6, '#78716c']
+  ];
+  for (const [x0, y0, xk, yk, xf, yf, col] of legs) {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(xk, yk);
+    ctx.lineTo(xf, yf);
+    ctx.stroke();
+    ctx.fillStyle = '#f59e0b';
+    roundRect(ctx, xf - 1.8, yf - 0.6, 3.6, 1.3, 0.5);
     ctx.fill();
   }
 
-  // Chunky industrial armored cabin
-  const bodyGrad = ctx.createLinearGradient(-8, -8, 8, 4);
-  bodyGrad.addColorStop(0, '#ffae42');
-  bodyGrad.addColorStop(0.5, '#d9534f');
-  bodyGrad.addColorStop(1, '#3d155c');
-  ctx.fillStyle = bodyGrad;
-  ctx.strokeStyle = '#14082b';
-  ctx.lineWidth = 0.9;
-  roundRect(ctx, -8.2, -7.2, 16.4, 10.2, 2.8);
-  ctx.fill();
-  ctx.stroke();
+  // Twin rear thruster nozzles
+  ctx.fillStyle = '#334155';
+  ctx.strokeStyle = '#0f0722';
+  ctx.lineWidth = 0.6;
+  for (const nx of [-6.4, 6.4]) {
+    ctx.beginPath();
+    ctx.moveTo(nx - 1.2, 2.4);
+    ctx.lineTo(nx + 1.2, 2.4);
+    ctx.lineTo(nx + 1.7, 4.4);
+    ctx.lineTo(nx - 1.7, 4.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
 
-  // Protective cyber-violet roll cage bars
-  ctx.strokeStyle = '#e3d8ff';
-  ctx.lineWidth = 1.0;
+  // Charcoal & amber arachnid body
+  ctx.fillStyle = '#1c1917';
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 0.8;
   ctx.beginPath();
-  ctx.moveTo(-6.2, -7.2);
-  ctx.lineTo(-4.8, -9.2);
-  ctx.lineTo(4.8, -9.2);
-  ctx.lineTo(6.2, -7.2);
-  ctx.stroke();
-
-  // Reinforced armored viewport with dual glowing headlights
-  const vGrad = ctx.createLinearGradient(0, -5.8, 0, -1.4);
-  vGrad.addColorStop(0, '#d6ffff');
-  vGrad.addColorStop(0.5, '#00f5ff');
-  vGrad.addColorStop(1, '#094c7a');
-  ctx.fillStyle = vGrad;
-  roundRect(ctx, -5.2, -5.4, 10.4, 3.8, 1.2);
+  ctx.ellipse(0, -1.8, 6.0, 5.4, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#14082b';
-  ctx.lineWidth = 0.7;
   ctx.stroke();
 
-  // Glowing twin cave worklights on the lower bumper
-  ctx.fillStyle = '#fff599';
+  // Amber dorsal carapace plate
+  ctx.fillStyle = '#78350f';
   ctx.beginPath();
-  ctx.arc(-4.6, 1.2, 1.15, 0, Math.PI * 2);
-  ctx.arc(4.6, 1.2, 1.15, 0, Math.PI * 2);
+  ctx.ellipse(0, -1.2, 3.6, 2.6, 0, 0, Math.PI * 2);
   ctx.fill();
+
+  // Cluster crimson eyes
+  ctx.fillStyle = '#ef4444';
+  for (const [ex, ey, er] of [[-2.4, -3.8, 0.9], [-0.8, -4.4, 1.1], [0.8, -4.4, 1.1], [2.4, -3.8, 0.9]]) {
+    ctx.beginPath();
+    ctx.arc(ex, ey, er, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
-// MK-7 VALKYRIE RING — Prestige synthwave prototype core suspended inside a luminous neon halo ring!
-function drawValkyrieChassis(ctx, time) {
-  const ringPulse = 0.78 + Math.sin(time * 6) * 0.22;
-
-  // Radiant luminous outer Halo Energy Ring!
-  ctx.save();
-  const ringGlow = ctx.createRadialGradient(0, -1.2, 6.2, 0, -1.2, 12.2);
-  ringGlow.addColorStop(0, 'rgba(0, 245, 255, 0)');
-  ringGlow.addColorStop(0.55, `rgba(255, 46, 151, ${(0.35 * ringPulse).toFixed(2)})`);
-  ringGlow.addColorStop(1, 'rgba(0, 245, 255, 0)');
-  ctx.fillStyle = ringGlow;
-  ctx.beginPath();
-  ctx.arc(0, -1.2, 12.2, 0, Math.PI * 2);
-  ctx.fill();
-
-  const ringGrad = ctx.createLinearGradient(-10, -8, 10, 6);
-  ringGrad.addColorStop(0, '#00f5ff');
-  ringGrad.addColorStop(0.5, '#fff08a');
-  ringGrad.addColorStop(1, '#ff2e97');
-  ctx.strokeStyle = ringGrad;
-  ctx.lineWidth = 2.1;
-  ctx.beginPath();
-  ctx.ellipse(0, -1.2, 9.6, 5.2, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-
-  // Precision sleek vector landing fins
-  ctx.strokeStyle = '#ffcf54';
-  ctx.lineWidth = 1.3;
+// MK-9 PHANTASM (MK-145) — Indigo-and-violet hooded cowl craft with glowing cyan eyes (no floating orbs)
+function drawPhantasmChassis(ctx) {
+  ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
+
+  // Phase-violet landing struts
+  ctx.strokeStyle = '#7c3aed';
+  ctx.lineWidth = 1.3;
   ctx.beginPath();
-  ctx.moveTo(-4.8, 2.2);
-  ctx.lineTo(-7.6, 7.6);
-  ctx.moveTo(4.8, 2.2);
-  ctx.lineTo(7.6, 7.6);
+  ctx.moveTo(-4.2, 3.0);
+  ctx.lineTo(-7.6, 6.2);
+  ctx.lineTo(-8.8, 7.6);
+  ctx.moveTo(4.2, 3.0);
+  ctx.lineTo(7.6, 6.2);
+  ctx.lineTo(8.8, 7.6);
   ctx.stroke();
 
-  ctx.fillStyle = '#00f5ff';
-  roundRect(ctx, -9.0, 7.0, 3.0, 1.3, 0.6);
+  ctx.fillStyle = '#c084fc';
+  roundRect(ctx, -10.4, 7.0, 3.2, 1.3, 0.5);
   ctx.fill();
-  roundRect(ctx, 6.0, 7.0, 3.0, 1.3, 0.6);
+  roundRect(ctx, 7.2, 7.0, 3.2, 1.3, 0.5);
   ctx.fill();
 
-  // Central prestige white-gold & obsidian needle fuselage
-  const coreGrad = ctx.createLinearGradient(-4, -10, 4, 4);
-  coreGrad.addColorStop(0, '#ffffff');
-  coreGrad.addColorStop(0.45, '#e8dcff');
-  coreGrad.addColorStop(1, '#411b7a');
-  ctx.fillStyle = coreGrad;
-  ctx.strokeStyle = '#14082b';
+  // Twin thruster nozzles
+  ctx.fillStyle = '#1e1b4b';
+  ctx.strokeStyle = '#c084fc';
+  ctx.lineWidth = 0.6;
+  for (const nx of [-6.0, 6.0]) {
+    ctx.beginPath();
+    ctx.moveTo(nx - 1.2, 2.4);
+    ctx.lineTo(nx + 1.2, 2.4);
+    ctx.lineTo(nx + 1.7, 4.4);
+    ctx.lineTo(nx - 1.7, 4.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Indigo hooded cowl
+  ctx.fillStyle = '#312e81';
+  ctx.strokeStyle = '#c084fc';
   ctx.lineWidth = 0.85;
   ctx.beginPath();
-  ctx.moveTo(0, -10.8);
-  ctx.quadraticCurveTo(4.6, -5.2, 5.6, 2.4);
-  ctx.lineTo(3.4, 4.2);
-  ctx.lineTo(-3.4, 4.2);
-  ctx.lineTo(-5.6, 2.4);
-  ctx.quadraticCurveTo(-4.6, -5.2, 0, -10.8);
+  ctx.moveTo(0, -11.0);
+  ctx.quadraticCurveTo(6.2, -5.2, 4.8, 4.4);
+  ctx.lineTo(-4.8, 4.4);
+  ctx.quadraticCurveTo(-6.2, -5.2, 0, -11.0);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
-  // Gold chevron crest & glowing magenta diamond cockpit
-  ctx.fillStyle = '#ffcf54';
+  // Shadowed inner visor & glowing cyan eyes
+  ctx.fillStyle = '#09031c';
   ctx.beginPath();
-  ctx.moveTo(0, -8.0);
-  ctx.lineTo(3.4, -1.5);
-  ctx.lineTo(0, 0.6);
-  ctx.lineTo(-3.4, -1.5);
-  ctx.closePath();
+  ctx.arc(0, -3.6, 2.8, 0, Math.PI * 2);
   ctx.fill();
+  ctx.fillStyle = '#00f5ff';
+  ctx.fillRect(-1.8, -4.0, 1.2, 0.8);
+  ctx.fillRect(0.6, -4.0, 1.2, 0.8);
 
-  const gemGrad = ctx.createLinearGradient(0, -6.2, 0, -0.8);
-  gemGrad.addColorStop(0, '#ffffff');
-  gemGrad.addColorStop(0.4, '#ff2e97');
-  gemGrad.addColorStop(1, '#580a75');
-  ctx.fillStyle = gemGrad;
+  // Violet cowl trim chevron
+  ctx.strokeStyle = '#c084fc';
+  ctx.lineWidth = 0.75;
   ctx.beginPath();
-  ctx.moveTo(0, -6.6);
-  ctx.lineTo(2.4, -2.8);
-  ctx.lineTo(0, -0.2);
-  ctx.lineTo(-2.4, -2.8);
-  ctx.closePath();
-  ctx.fill();
+  ctx.moveTo(-2.6, 0.2);
+  ctx.lineTo(0, 2.2);
+  ctx.lineTo(2.6, 0.2);
+  ctx.stroke();
 }
 
 function drawCargo(ctx, x, y, style, customCol = null, customHi = null) {
@@ -630,6 +981,91 @@ function drawCargo(ctx, x, y, style, customCol = null, customHi = null) {
     ctx.moveTo(-2.6, -2.8);
     ctx.lineTo(0.8, -3.5);
     ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (style === 'crashed_pod') {
+    // Downed MK-1 Lander pod without landing legs (tilted slightly)
+    ctx.rotate(-0.22);
+    ctx.fillStyle = '#dce6f5';
+    ctx.strokeStyle = '#14082b';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.2, Math.PI, 0);
+    ctx.lineTo(5.2, 3.2);
+    ctx.lineTo(-5.2, 3.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ff2e97';
+    ctx.fillRect(-5.0, 0.5, 10.0, 1.5);
+    ctx.fillStyle = '#00e1ff';
+    ctx.beginPath();
+    ctx.ellipse(0, -1.5, 2.3, 1.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (style === 'crashed_satellite') {
+    // Crashed satellite with bent solar panels & dish
+    ctx.rotate(0.18);
+    ctx.fillStyle = '#1f4e8c';
+    ctx.strokeStyle = '#00f5ff';
+    ctx.lineWidth = 0.6;
+    ctx.fillRect(-9.5, -2.0, 5.5, 4.0);
+    ctx.strokeRect(-9.5, -2.0, 5.5, 4.0);
+    ctx.fillRect(4.0, -2.0, 5.5, 4.0);
+    ctx.strokeRect(4.0, -2.0, 5.5, 4.0);
+    ctx.fillStyle = '#ffcf54';
+    ctx.strokeStyle = '#14082b';
+    ctx.lineWidth = 0.85;
+    ctx.fillRect(-3.6, -3.4, 7.2, 6.8);
+    ctx.strokeRect(-3.6, -3.4, 7.2, 6.8);
+    ctx.fillStyle = '#dce6f5';
+    ctx.beginPath();
+    ctx.arc(0, -4.4, 2.2, Math.PI, 0);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (style === 'crashed_warhead') {
+    // Undetonated warhead nosecone with hazard band
+    ctx.rotate(-0.28);
+    ctx.fillStyle = '#4a5568';
+    ctx.strokeStyle = '#14082b';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(-6.5, -2.6);
+    ctx.lineTo(3.5, -2.6);
+    ctx.lineTo(7.5, 0);
+    ctx.lineTo(3.5, 2.6);
+    ctx.lineTo(-6.5, 2.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffcf54';
+    ctx.fillRect(-1.5, -2.4, 2.6, 4.8);
+    ctx.fillStyle = '#ff3864';
+    ctx.fillRect(3.5, -2.1, 1.5, 4.2);
+    ctx.restore();
+    return;
+  }
+  if (style === 'thermal_core') {
+    // Glowing magma thermal containment core
+    ctx.fillStyle = '#331426';
+    ctx.strokeStyle = '#ff9d3b';
+    ctx.lineWidth = 0.9;
+    roundRect(ctx, -4.6, -4.4, 9.2, 8.8, 1.8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ff5938';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff59d';
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.2, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
     return;
   }

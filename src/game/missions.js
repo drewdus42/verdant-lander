@@ -326,5 +326,176 @@ export function generateSectorContracts(world, sectorNum) {
     });
   }
 
+  // 9. Crashed Pod / Satellite / Warhead Recovery (surface salvage -> tow back to Base)
+  {
+    const variants = [
+      {
+        cargoStyle: 'crashed_pod',
+        title: 'DOWNED MK-1 POD',
+        riskTag: 'HEAVY',
+        mass: 0.56,
+        explosive: false,
+        fragile: false,
+        reward: 80,
+        desc: `Tow the heavy legless MK-1 pod back to ${basePad.name}.`
+      },
+      {
+        cargoStyle: 'crashed_satellite',
+        title: 'CRASHED SATELLITE',
+        riskTag: 'HEAVY',
+        mass: 0.96,
+        explosive: false,
+        fragile: false,
+        reward: 80,
+        desc: `Recover the downed heavy satellite and haul it back to ${basePad.name}.`
+      },
+      {
+        cargoStyle: 'crashed_warhead',
+        title: 'UNDETONATED WARHEAD',
+        riskTag: 'VOLATILE',
+        mass: 0.46,
+        explosive: true,
+        fragile: true,
+        reward: 100,
+        desc: `Handle with extreme care! Gently tow the live warhead back to ${basePad.name}.`
+      }
+    ];
+    const v = variants[(sectorNum + cid) % variants.length];
+    contracts.push({
+      id: `c_${sectorNum}_${cid++}`,
+      title: v.title,
+      type: 'pod_recovery',
+      cargoStyle: v.cargoStyle,
+      zoneTag: 'SURFACE',
+      riskTag: v.riskTag,
+      fromPadId: basePad.id,
+      fromName: 'CRASH SITE',
+      toPadId: basePad.id,
+      toName: basePad.name,
+      mass: v.mass,
+      fragile: v.fragile,
+      explosive: v.explosive,
+      integrity: 100,
+      reward: v.reward,
+      pickedUp: false,
+      completed: false,
+      desc: v.desc
+    });
+  }
+
+  // 10. Thermal Core (overheats & explodes if carried too long — cool in ponds/ocean/waterfalls!)
+  {
+    const fromPad = nonBasePads.length > 0 ? pick(nonBasePads, sectorNum + 7) : basePad;
+    const otherPads = nonBasePads.filter((p) => p.id !== fromPad.id);
+    const toPad = otherPads.length > 0 ? pick(otherPads, sectorNum + 11) : basePad;
+    contracts.push({
+      id: `c_${sectorNum}_${cid++}`,
+      title: 'THERMAL CORE RUN',
+      type: 'thermal_core',
+      cargoStyle: 'thermal_core',
+      zoneTag: 'OVERHEAT',
+      riskTag: 'THERMAL',
+      fromPadId: fromPad.id,
+      fromName: fromPad.name,
+      toPadId: toPad.id,
+      toName: toPad.name,
+      mass: 0.28,
+      fragile: false,
+      explosive: false,
+      integrity: 100,
+      thermalTimer: 26,
+      thermalMax: 26,
+      reward: payout(42, 54, 10),
+      pickedUp: false,
+      completed: false,
+      desc: `Deliver the overheating core to ${toPad.name}. Dip in water or waterfalls to cool it — drop it before 0s!`
+    });
+  }
+
+  // 11. Meteor Intercept (meteors target Home Base; 80 CR minus penalty per Base hit)
+  {
+    const totalMeteors = 5 + Math.min(4, Math.floor((sectorNum - 1) / 2));
+    contracts.push({
+      id: `c_${sectorNum}_${cid++}`,
+      title: 'BASE METEOR INTERCEPT',
+      type: 'meteor_intercept',
+      cargoStyle: null,
+      zoneTag: 'BASE DEFENSE',
+      riskTag: 'INTERCEPT',
+      fromPadId: basePad.id,
+      fromName: basePad.name,
+      toPadId: basePad.id,
+      toName: basePad.name,
+      mass: 0,
+      fragile: false,
+      explosive: false,
+      integrity: 100,
+      totalMeteors,
+      meteorsSpawned: 0,
+      meteorsDestroyed: 0,
+      baseHits: 0,
+      meteorCd: 1.4,
+      reward: 80,
+      pickedUp: true,
+      completed: false,
+      desc: `Shoot down ${totalMeteors} meteors heading for ${basePad.name}. 80 ₵ full payout, minus ${Math.round(80 / totalMeteors)} ₵ per hit.`
+    });
+  }
+
+  // 12. Satellite Launch (booster replaces legs to staging alt, then fly to goal alt & detach to launch)
+  {
+    const goalAltM = 400 + (sectorNum - 1) * 60;
+    contracts.push({
+      id: `c_${sectorNum}_${cid++}`,
+      title: 'ORBITAL SAT LAUNCH',
+      type: 'satellite_launch',
+      cargoStyle: null,
+      zoneTag: 'ORBIT',
+      riskTag: 'BOOSTER',
+      fromPadId: basePad.id,
+      fromName: basePad.name,
+      toPadId: basePad.id,
+      toName: `${goalAltM}M ALT`,
+      mass: 0.3,
+      fragile: false,
+      explosive: false,
+      integrity: 100,
+      goalAltM,
+      boosterDetachAltM: Math.round(goalAltM * 0.45),
+      boosterDetached: false,
+      launched: false,
+      reward: payout(74, 88, 11),
+      pickedUp: true,
+      completed: false,
+      desc: `Twin side boosters separate at ${Math.round(goalAltM * 0.45)}M. Climb to ${goalAltM}M and press DETACH to launch the satellite!`
+    });
+  }
+
+  // 13. Cast Away (offshore island spawns at sector-scaled distance with a stranded survivor)
+  {
+    const islandDistTiles = 18 + (sectorNum - 1) * 6;
+    contracts.push({
+      id: `c_${sectorNum}_${cid++}`,
+      title: 'CAST AWAY RESCUE',
+      type: 'cast_away',
+      cargoStyle: 'passenger',
+      zoneTag: 'OFFSHORE',
+      riskTag: 'RESCUE',
+      fromPadId: basePad.id,
+      fromName: 'CASTAWAY ISLAND',
+      toPadId: basePad.id,
+      toName: basePad.name,
+      mass: 0.16,
+      fragile: false,
+      explosive: false,
+      integrity: 100,
+      islandDistTiles,
+      reward: payout(40, 52, 12),
+      pickedUp: false,
+      completed: false,
+      desc: `Fly offshore to the desert island (${islandDistTiles * 1}m+ out) and bring the stranded survivor back to ${basePad.name}.`
+    });
+  }
+
   return contracts;
 }

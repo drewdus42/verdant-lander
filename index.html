@@ -30,6 +30,8 @@
       <div class="hud-group hud-right">
         <div class="hud-pill hud-quota" id="hud-quota">0/3</div>
         <button id="btn-refocus" class="px-btn px-btn-icon px-btn-refocus" aria-label="Refocus on lander" title="Refocus on lander (C)">◎<span class="refocus-label"> LANDER</span></button>
+        <button id="btn-warp-prev" class="px-btn px-btn-small hidden" title="Warp to Previous Pad (Shift+T)">◄ WARP</button>
+        <button id="btn-warp-next" class="px-btn px-btn-small hidden" title="Warp to Next Pad (T)">WARP ►</button>
         <button id="btn-contracts" class="px-btn px-btn-small hidden" title="Contracts & Hangar">BASE</button>
       </div>
     </div>
@@ -41,6 +43,7 @@
     <div id="touch-controls" class="touch-controls hidden">
       <div class="touch-col">
         <button class="px-btn chute-btn hidden" type="button" title="Deploy / Repack Parachute (Ctrl)">DEPLOY CHUTE</button>
+        <button id="btn-warp-prev-touch" class="px-btn warp-touch-btn hidden" type="button" title="Warp to Previous Pad">◄ WARP</button>
         <button id="btn-thrust-left" class="thruster-btn thruster-left" type="button" aria-label="Left Thruster">
           <svg class="thruster-icon" viewBox="0 0 48 48" aria-hidden="true">
             <path class="thruster-bell" d="M18 8h12l3 10 4 6H11l4-6 3-10z"/>
@@ -53,6 +56,7 @@
       </div>
       <div class="touch-col">
         <button class="px-btn chute-btn hidden" type="button" title="Deploy / Repack Parachute (Ctrl)">DEPLOY CHUTE</button>
+        <button id="btn-warp-next-touch" class="px-btn warp-touch-btn hidden" type="button" title="Warp to Next Pad">WARP ►</button>
         <button id="btn-thrust-right" class="thruster-btn thruster-right" type="button" aria-label="Right Thruster">
           <svg class="thruster-icon" viewBox="0 0 48 48" aria-hidden="true">
             <path class="thruster-bell" d="M18 8h12l3 10 4 6H11l4-6 3-10z"/>

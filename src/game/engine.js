@@ -60,6 +60,7 @@ export class GameEngine {
     // Debug-console cheats (session only - deliberately never persisted to the save)
     this.debugInfiniteFuel = false;
     this.debugInfiniteHealth = false;
+    this.debugNoCaveDarkness = false;
     this.godModeNotifyAt = -10;
 
     // Landing-beam crystal harvesting, combat laser & point-defense meteor laser
@@ -80,6 +81,8 @@ export class GameEngine {
     this.lightningBolts = [];
     this.padTentacles = [];
     this.oreNodes = [];
+    this.castawayIsland = null;
+    this.launchedSatellite = null;
     this.mysteryCrate = null;
     this.reentryIntensity = 0;
     this.stuntTracker = { spinAcc: 0, hangAcc: 0 };
@@ -477,6 +480,8 @@ export class GameEngine {
     this.defenseBeams = [];
     this.padTentacles = [];
     this.oreNodes = [];
+    this.castawayIsland = null;
+    this.launchedSatellite = null;
     this.mysteryCrate = null;
     this.reentryIntensity = 0;
     this.stuntTracker = { spinAcc: 0, hangAcc: 0 };
@@ -517,16 +522,22 @@ export class GameEngine {
     this.camera.freeLook = false;
   }
 
+  isContractEligible(c) {
+    if (!c || c.completed) return false;
+    if (c.type === 'meteor_intercept' && !this.runStats.perks?.pointDefense) return false;
+    return true;
+  }
+
   // Rotate up to 3 random available contracts at Base (called at sector start & after every mission completion!)
   rollOfferedContracts(count = 3) {
-    let pool = this.contracts.filter((c) => !c.completed);
-    // If the sector pool ran dry (all 7 cleared), generate a fresh batch so Base always has 3 options
+    let pool = this.contracts.filter((c) => this.isContractEligible(c));
+    // If the sector pool ran dry, generate a fresh batch so Base always has 3 options
     if (pool.length === 0 && this.world) {
       const fresh = generateSectorContracts(this.world, this.runStats.sector);
       const stamp = Date.now() % 100000;
       fresh.forEach((c) => { c.id = `${c.id}_r${stamp}`; });
       this.contracts.push(...fresh);
-      pool = fresh;
+      pool = fresh.filter((c) => this.isContractEligible(c));
     }
     const shuffled = [...pool].sort(() => Math.random() - 0.5);
     this.offeredContractIds = shuffled.slice(0, Math.min(count, shuffled.length)).map((c) => c.id);
@@ -534,12 +545,12 @@ export class GameEngine {
 
   getOfferedContracts() {
     const offered = this.offeredContractIds
-      .map((id) => this.contracts.find((c) => c.id === id && !c.completed))
+      .map((id) => this.contracts.find((c) => c.id === id && this.isContractEligible(c)))
       .filter(Boolean);
-    if (offered.length === 0 && this.contracts.some((c) => !c.completed)) {
+    if (offered.length === 0 && this.contracts.some((c) => this.isContractEligible(c))) {
       this.rollOfferedContracts(3);
       return this.offeredContractIds
-        .map((id) => this.contracts.find((c) => c.id === id && !c.completed))
+        .map((id) => this.contracts.find((c) => c.id === id && this.isContractEligible(c)))
         .filter(Boolean);
     }
     return offered;
@@ -571,7 +582,9 @@ export class GameEngine {
       const leftH = surfaceY[Math.max(0, tx - 1)] || ty;
       const rightH = surfaceY[Math.min(cols - 1, tx + 1)] || ty;
       if (Math.abs(leftH - ty) <= 2 && Math.abs(rightH - ty) <= 2) {
-        candidates.push({ tx, ty });
+        if (!this.isSpotOccupied(tx * TILE_SIZE + 4, ty * TILE_SIZE, 22)) {
+          candidates.push({ tx, ty });
+        }
       }
     }
 
@@ -631,6 +644,7 @@ export class GameEngine {
             if (this.world.getWater && this.world.getWater(tx, ty - 1) > 0) continue;
             const nearPad = pads.some((p) => Math.abs(p.x - (tx * TILE_SIZE + 4)) < 56 && Math.abs(p.y - ty * TILE_SIZE) < 40);
             if (nearPad) continue;
+            if (this.isSpotOccupied(tx * TILE_SIZE + 4, ty * TILE_SIZE, 20)) continue;
             candidates.push({ tx, ty, isCave: true });
             break;
           }
@@ -650,7 +664,9 @@ export class GameEngine {
         const leftH = surfaceY[Math.max(0, tx - 1)] || ty;
         const rightH = surfaceY[Math.min(cols - 1, tx + 1)] || ty;
         if (Math.abs(leftH - ty) <= 1 && Math.abs(rightH - ty) <= 1) {
-          candidates.push({ tx, ty, isCave: false });
+          if (!this.isSpotOccupied(tx * TILE_SIZE + 4, ty * TILE_SIZE, 20)) {
+            candidates.push({ tx, ty, isCave: false });
+          }
         }
       }
     }
@@ -681,6 +697,34 @@ export class GameEngine {
   }
 
   // Scatter heavy boulders across surface & caves that can be attached and dropped on alien pods/tentacles!
+  isSpotOccupied(wx, wy, minGapPx = 20) {
+    if (!this.world) return false;
+    const tx = Math.floor(wx / TILE_SIZE);
+    const ty = Math.floor(wy / TILE_SIZE);
+    for (const p of this.world.pads || []) {
+      const left = (p.shelfLeft ?? p.tileX - 3) - 2;
+      const right = (p.shelfRight ?? p.tileX + p.tileW + 2) + 2;
+      if (tx >= left && tx <= right && Math.abs(ty - p.tileY) <= 6) return true;
+    }
+    for (const p of this.world.props || []) {
+      if (p.harvested) continue;
+      if (Math.hypot((p.x + 4) - wx, p.y - wy) < minGapPx) return true;
+    }
+    for (const o of this.worldObjects || []) {
+      if (o.destroyed || o.attached) continue;
+      if (Math.hypot(o.x - wx, o.y - wy) < minGapPx) return true;
+    }
+    for (const o of this.oreNodes || []) {
+      if (o.mined) continue;
+      if (Math.hypot(o.x - wx, o.y - wy) < minGapPx) return true;
+    }
+    for (const pod of this.alienPods || []) {
+      if (pod.destroyed) continue;
+      if (Math.hypot(pod.x - wx, pod.y - wy) < minGapPx) return true;
+    }
+    return false;
+  }
+
   spawnBoulders(count = 7) {
     if (!this.world) return;
     const { cols, rows, surfaceY, shorelineDist, pads } = this.world;
@@ -695,7 +739,9 @@ export class GameEngine {
         let ty = 10;
         while (ty < rows - 6 && this.world.getTile(tx, ty) === TILE.AIR) ty++;
         if (ty < this.world.seaLevelPx / TILE_SIZE - 1 && !(this.world.getWater && this.world.getWater(tx, ty - 1) > 0)) {
-          surfaceSpots.push({ tx, ty });
+          if (!this.isSpotOccupied(tx * TILE_SIZE + 4, ty * TILE_SIZE, 20)) {
+            surfaceSpots.push({ tx, ty });
+          }
         }
       }
       const surf = surfaceY[tx] || 40;
@@ -706,7 +752,9 @@ export class GameEngine {
             this.world.getTile(tx, ty - 3) === TILE.AIR) {
           if (this.world.getWater && this.world.getWater(tx, ty - 1) > 0) continue;
           const nearCavePad = pads.some((p) => Math.abs(p.x - (tx * TILE_SIZE + 4)) < 48 && Math.abs(p.y - ty * TILE_SIZE) < 32);
-          if (!nearCavePad) caveSpots.push({ tx, ty });
+          if (!nearCavePad && !this.isSpotOccupied(tx * TILE_SIZE + 4, ty * TILE_SIZE, 20)) {
+            caveSpots.push({ tx, ty });
+          }
           break;
         }
       }
@@ -764,7 +812,17 @@ export class GameEngine {
     return best;
   }
 
+  getAltitudeMeters() {
+    const base = this.world?.pads?.find((p) => p.isBase);
+    const refY = base ? base.y : (this.world?.seaLevelPx || 52 * TILE_SIZE);
+    return Math.max(0, Math.round((refY - this.lander.y) / 4));
+  }
+
   getWinchState() {
+    const m = this.activeMission;
+    if (m && m.type === 'satellite_launch' && !m.launched && m.boosterDetached) {
+      return { mode: 'detach', obj: { kind: 'satellite_payload' } };
+    }
     if (this.attachedObj && !this.attachedObj.destroyed) {
       return { mode: 'detach', obj: this.attachedObj };
     }
@@ -777,6 +835,11 @@ export class GameEngine {
 
   toggleWinch() {
     if (this.mode !== 'playing' || this.lander.crashed) return;
+    const satM = this.activeMission;
+    if (satM && satM.type === 'satellite_launch' && !satM.launched && satM.boosterDetached) {
+      this.launchOrbitalSatellite();
+      return;
+    }
     if (this.attachedObj && !this.attachedObj.destroyed) {
       this.detachCurrentObject(false);
       return;
@@ -948,6 +1011,10 @@ export class GameEngine {
     c.flightTime = 0;
     this.stuntTracker = { spinAcc: 0, hangAcc: 0 };
 
+    this.castawayIsland = null;
+    this.launchedSatellite = null;
+    this.lander.boosterActive = false;
+
     if (c.type === 'water_haul') {
       c.waterProgress = 0;
       c.pickedUp = false;
@@ -957,6 +1024,53 @@ export class GameEngine {
       c.oresDelivered = 0;
       c.pickedUp = false;
       this.spawnOreNodes(c.oreCount || 3, c.oreColor, c.oreHiColor);
+    } else if (c.type === 'pod_recovery') {
+      this.oreNodes = [];
+      c.pickedUp = false;
+      this.spawnRecoveryObject(c);
+    } else if (c.type === 'thermal_core') {
+      this.oreNodes = [];
+      c.pickedUp = false;
+      c.thermalTimer = c.thermalMax || 26;
+      const fromPad = this.world.pads.find((p) => p.id === c.fromPadId);
+      if (fromPad) {
+        this.worldObjects.push({
+          id: `cargo_${c.id}`,
+          kind: 'mission_cargo',
+          missionId: c.id,
+          sourcePadId: fromPad.id,
+          x: fromPad.leftPx + 10,
+          y: fromPad.y - 4.2,
+          vx: 0,
+          vy: 0,
+          r: 4.2,
+          mass: c.mass || 0.28,
+          cargoStyle: 'thermal_core',
+          explosive: false,
+          fragile: false,
+          isPassenger: false,
+          attached: false,
+          droppedInAir: false,
+          inWater: false,
+          resting: true,
+          destroyed: false
+        });
+      }
+    } else if (c.type === 'meteor_intercept') {
+      this.oreNodes = [];
+      c.meteorsSpawned = 0;
+      c.meteorsDestroyed = 0;
+      c.baseHits = 0;
+      c.meteorCd = 1.4;
+    } else if (c.type === 'satellite_launch') {
+      this.oreNodes = [];
+      c.boosterDetached = false;
+      c.launched = false;
+      this.lander.boosterActive = true;
+    } else if (c.type === 'cast_away') {
+      this.oreNodes = [];
+      c.pickedUp = false;
+      this.spawnCastawayIsland(c);
     } else if (c.type === 'multi_pickup') {
       this.oreNodes = [];
       c.deliveredPadIds = Array.isArray(c.deliveredPadIds) ? c.deliveredPadIds : [];
@@ -1018,7 +1132,17 @@ export class GameEngine {
         ? `CONTRACT ACCEPTED: ${c.title} — LAND IN WATER TO SIPHON`
         : c.type === 'ore_mine'
           ? `CONTRACT ACCEPTED: ${c.title} — MINE 3 ORE FORMATIONS`
-          : `CONTRACT ACCEPTED: ${c.title} — PRESS ATTACH AT ${c.fromName}`;
+          : c.type === 'pod_recovery'
+            ? `CONTRACT ACCEPTED: ${c.title} — TOW BACK TO ${c.toName}`
+            : c.type === 'thermal_core'
+              ? `CONTRACT ACCEPTED: ${c.title} — COOL IN WATER OR DROP BEFORE 0s!`
+              : c.type === 'meteor_intercept'
+                ? `CONTRACT ACCEPTED: ${c.title} — SHOOT DOWN INCOMING METEORS!`
+                : c.type === 'satellite_launch'
+                  ? `CONTRACT ACCEPTED: ${c.title} — CLIMB TO ${c.goalAltM}M & DETACH!`
+                  : c.type === 'cast_away'
+                    ? `CONTRACT ACCEPTED: ${c.title} — RESCUE SURVIVOR OFFSHORE!`
+                    : `CONTRACT ACCEPTED: ${c.title} — PRESS ATTACH AT ${c.fromName}`;
       this.cb.onToast(msg, false);
     }
     this.saveRunAutoSave();
@@ -1237,6 +1361,20 @@ export class GameEngine {
     this.cb.onHudUpdate(this);
   }
 
+  debugGiveBoost() {
+    if (!this.runStats.perks.afterburner) {
+      const p = PERK_POOL.find((x) => x.id === 'afterburner');
+      if (p) {
+        p.apply(this.runStats);
+        this.runStats.perkList.push(p.id);
+        this.syncLanderStats(false, 0);
+      }
+    }
+    this.audio.playUpgrade();
+    this.saveRunAutoSave();
+    this.cb.onHudUpdate(this);
+  }
+
   toggleParachute() {
     const l = this.lander;
     if (this.mode !== 'playing' || l.crashed || !this.runStats.perks.parachute) return;
@@ -1264,7 +1402,7 @@ export class GameEngine {
       this.runStats.crystals -= costCrystals;
     }
     const prevIds = new Set(this.offeredContractIds || []);
-    const open = this.contracts.filter((c) => !c.completed);
+    const open = this.contracts.filter((c) => this.isContractEligible(c));
     // Prefer fresh contracts not currently offered when possible
     const fresh = open.filter((c) => !prevIds.has(c.id));
     if (fresh.length >= 3) {
@@ -1454,6 +1592,10 @@ export class GameEngine {
       }
       this.keys.add(code);
       this.recomputeInputs();
+    } else if (this.hasBoundKey('boost', code) || this.hasBoundKey('zoomIn', code) || this.hasBoundKey('zoomOut', code)) {
+      this.audio.unlock();
+      this.keys.add(code);
+      this.recomputeInputs();
     } else if (this.hasBoundKey('recenter', code) && this.mode === 'playing') {
       this.audio.playClick();
       this.refocusCamera();
@@ -1465,6 +1607,8 @@ export class GameEngine {
       else if (this.mode === 'playing' || this.mode === 'paused' || this.mode === 'base') this.openDebugMenu();
     } else if (this.hasBoundKey('base', code) && this.mode === 'playing' && this.lander.landedPad?.isBase) {
       this.openBaseHangar();
+    } else if (code === 'KeyT' && this.mode === 'playing' && this.runStats?.chassis?.stats?.padTeleport) {
+      this.teleportToPad(this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? -1 : 1);
     }
   }
 
@@ -1479,9 +1623,26 @@ export class GameEngine {
     this.keys.clear();
     this.gpInputs.left = false;
     this.gpInputs.right = false;
+    this.gpInputs.boost = false;
+    this.touchBoost = false;
     this.inputs.left = false;
     this.inputs.right = false;
+    this.inputs.boost = false;
     this.cb.onInputsChange?.(this.inputs);
+  }
+
+  setGamepadBoost(on) {
+    const b = Boolean(on);
+    if (b === this.gpInputs.boost) return;
+    this.gpInputs.boost = b;
+    this.recomputeInputs();
+  }
+
+  setTouchBoost(on) {
+    const b = Boolean(on);
+    if (b === this.touchBoost) return;
+    this.touchBoost = b;
+    this.recomputeInputs();
   }
 
   setGamepadThrusters(left, right) {
@@ -1516,6 +1677,7 @@ export class GameEngine {
     }
     this.inputs.left = l;
     this.inputs.right = r;
+    this.inputs.boost = Boolean(this.gpInputs.boost || this.touchBoost || this.isActionKeyHeld('boost'));
     this.cb.onInputsChange?.(this.inputs);
   }
 
@@ -1565,24 +1727,43 @@ export class GameEngine {
     // Trigger HUD update immediately whenever Attach/Detach winch or airborne Parachute availability changes!
     const ws = this.getWinchState();
     const chuteKey = `${Boolean(this.runStats.perks?.parachute)}:${Boolean(this.lander.landedPad || this.lander.landedGround)}:${this.lander.chuteOpen}:${this.lander.chuteUsedThisFlight}`;
-    const wKey = `${ws.mode}:${ws.obj ? ws.obj.id : ''}|${chuteKey}`;
+    const warpKey = this.runStats?.chassis?.stats?.padTeleport ? `${this.canPadTeleport().ready}` : '';
+    const wKey = `${ws.mode}:${ws.obj ? ws.obj.id : ''}|${chuteKey}|${warpKey}`;
     if (wKey !== this._lastWinchKey) {
       this._lastWinchKey = wKey;
       this.cb.onHudUpdate(this);
     }
     this.updateAlienPods(dt);
     this.updateMeteorStorm(dt);
+    this.updateSpecialMissions(dt);
     this.updatePropInteractions(dt);
     this.updateCollectibles(dt);
     this.updateCrystalHarvest(dt);
     this.updateYellowRain(dt);
     this.updateParticles(dt);
     this.updatePopups(dt);
+
+    // Smooth keyboard zoom (Up/Down arrows by default)
+    const kZoomIn = this.isActionKeyHeld('zoomIn') ? 1 : 0;
+    const kZoomOut = this.isActionKeyHeld('zoomOut') ? 1 : 0;
+    if (kZoomIn !== kZoomOut) {
+      this.zoomCameraByFactor(Math.exp((kZoomIn - kZoomOut) * 1.45 * dt), null, null);
+    }
+
     this.updateCamera(dt);
 
-    // Track active delivery speed-bonus timer once the lander lifts off from its start pad
-    if (this.activeMission && this.activeMission.pickedUp && this.activeMission.departedStartPad && !this.lander.crashed) {
-      this.activeMission.flightTime = (this.activeMission.flightTime || 0) + dt;
+    // Track active delivery speed-bonus timer & live mission HUD timers (thermal core, altitude, meteor intercept)
+    const needsLiveHud =
+      this.activeMission &&
+      !this.lander.crashed &&
+      ((this.activeMission.pickedUp && this.activeMission.departedStartPad) ||
+        (this.activeMission.type === 'thermal_core' && this.activeMission.thermalStarted) ||
+        this.activeMission.type === 'satellite_launch' ||
+        this.activeMission.type === 'meteor_intercept');
+    if (needsLiveHud) {
+      if (this.activeMission.pickedUp && this.activeMission.departedStartPad) {
+        this.activeMission.flightTime = (this.activeMission.flightTime || 0) + dt;
+      }
       this.hudTimerTick += dt;
       if (this.hudTimerTick >= 0.2) {
         this.hudTimerTick = 0;
@@ -1765,22 +1946,67 @@ export class GameEngine {
     while (l.angle > Math.PI) l.angle -= Math.PI * 2;
     while (l.angle < -Math.PI) l.angle += Math.PI * 2;
 
-    // Apply thrust force + burn fuel + spawn exhaust particles
+    // Apply thrust force + burn fuel + spawn exhaust particles (plus twin side boosters if attached!)
+    if (l.boosterActive && !l.landedPad && !l.landedGround) {
+      const mSat = this.activeMission;
+      const altM = this.getAltitudeMeters();
+      const boostPower = thrustPower * 1.55;
+      const sin = Math.sin(l.angle);
+      const cos = Math.cos(l.angle);
+      l.vx += sin * boostPower * dt;
+      l.vy += -cos * boostPower * dt;
+      if (Math.random() < 0.9) {
+        for (const sx of [-8.8, 8.8]) {
+          const nx = l.x + sx * cos - 8 * sin;
+          const ny = l.y + sx * sin + 8 * cos;
+          this.particles.push({
+            x: nx,
+            y: ny,
+            vx: l.vx * 0.2 - sin * 44 + (Math.random() - 0.5) * 12,
+            vy: l.vy * 0.2 + cos * 44 + (Math.random() - 0.5) * 12,
+            life: 0.26 + Math.random() * 0.18,
+            maxLife: 0.44,
+            size: 1.9,
+            color: Math.random() < 0.5 ? '#ff9d3b' : '#ffcf54'
+          });
+        }
+      }
+      if (mSat && mSat.type === 'satellite_launch' && altM >= mSat.boosterDetachAltM) {
+        l.boosterActive = false;
+        mSat.boosterDetached = true;
+        this.audio.playClick();
+        this.spawnSparkBurst(l.x - 9 * cos, l.y - 9 * sin, '#ffcf54', 10);
+        this.spawnSparkBurst(l.x + 9 * cos, l.y + 9 * sin, '#ffcf54', 10);
+        this.addPopup(l.x, l.y - 18, 'SRB SEPARATION!', '#00f5ff');
+        this.cb.onToast(`SIDE BOOSTERS DETACHED! CLIMB TO ${mSat.goalAltM}M & PRESS DETACH`, false);
+        this.cb.onHudUpdate(this);
+      }
+    }
+
     if (thrustMag > 0) {
-      const ax = Math.sin(l.angle) * thrustPower * thrustMag;
-      const ay = -Math.cos(l.angle) * thrustPower * thrustMag;
+      const boosting = Boolean(this.runStats.perks?.afterburner && this.inputs.boost && l.fuel > 0 && !(l.empTimer > 0));
+      l.boosting = boosting;
+      const boostThrustMult = boosting ? 2.0 : 1.0;
+      const boostBurnMult = boosting ? 1.5 : 1.0;
+      if (boosting) {
+        l.leftFlame *= 1.45;
+        l.rightFlame *= 1.45;
+      }
+      const ax = Math.sin(l.angle) * thrustPower * thrustMag * boostThrustMult;
+      const ay = -Math.cos(l.angle) * thrustPower * thrustMag * boostThrustMult;
       l.vx += ax * dt;
       l.vy += ay * dt;
 
       let burnFactor = both ? 1.0 : 0.62;
       if (!both && this.runStats.perks.ecoSingle) burnFactor *= 0.78;
+      burnFactor *= boostBurnMult;
       if (this.debugInfiniteFuel) {
         l.fuel = l.maxFuel;
       } else {
         l.fuel = Math.max(0, l.fuel - ch.fuelBurn * this.runStats.burnMult * burnFactor * dt);
       }
 
-      this.spawnThrusterParticles(l, thrustMag);
+      this.spawnThrusterParticles(l, thrustMag * (boosting ? 1.5 : 1.0), boosting);
 
       // Low-altitude thruster wash kicks up surface dust poofs!
       if (!l.landedPad && !l.landedGround && !l.inWater && this.world) {
@@ -1810,11 +2036,8 @@ export class GameEngine {
           }
         }
       }
-    }
-
-    // MK-4 Solar Saucer unique buff: passive fuel regeneration in surface sunlight!
-    if (ch.solarRegen && !l.inWater && l.y < 46 * TILE_SIZE && l.fuel < l.maxFuel) {
-      l.fuel = Math.min(l.maxFuel, l.fuel + ch.solarRegen * dt);
+    } else {
+      l.boosting = false;
     }
 
     // Damaged hull sparks/smoke wisps when hull is below 45%
@@ -1840,13 +2063,15 @@ export class GameEngine {
     const waterSurfaceY = waterHit ? waterHit.surfaceY : this.world.seaLevelPx;
 
     if (submerged && !l.inWater) {
-      // Splashing into water! Gentle entry slips smoothly below the waves; hard belly-flop takes splash damage
+      // Splashing into water! Gentle entry slips smoothly below the waves; hard belly-flop takes splash damage (Spectral phases right through!)
       this.spawnSparkBurst(l.x, waterSurfaceY, '#00f5ff', 10);
-      if (l.vy > l.safeLandingSpeed * 1.15) {
-        this.applyImpactDamage(l.vy * 0.85, 0);
+      if (!ch.phaseGhost) {
+        if (l.vy > l.safeLandingSpeed * 1.15) {
+          this.applyImpactDamage(l.vy * 0.85, 0);
+        }
+        l.vy *= 0.55;
+        l.vx *= 0.72;
       }
-      l.vy *= 0.55;
-      l.vx *= 0.72;
     } else if (!submerged && l.inWater) {
       // Breaching back up out of the water!
       this.spawnSparkBurst(l.x, l.lastWaterY || this.world.seaLevelPx, '#7dffdf', 8);
@@ -1854,8 +2079,8 @@ export class GameEngine {
     l.inWater = submerged;
     if (submerged) l.lastWaterY = waterSurfaceY;
 
-    // Noticeable downward current + cyan mist spray when flying through a cascading waterfall (zero hull damage!)
-    if (this.world.waterfalls) {
+    // Noticeable downward current + cyan mist spray when flying through a cascading waterfall (Spectral phases right through!)
+    if (!ch.phaseGhost && this.world.waterfalls) {
       for (const wf of this.world.waterfalls) {
         if (
           Math.abs(l.x - wf.x) < wf.width * 0.5 + 5.5 &&
@@ -1880,8 +2105,11 @@ export class GameEngine {
       }
     }
 
-    // Lunar Gravity (goes to 0 during a Zero-G Gravity Storm; partially offset by buoyancy underwater)
-    const curGravity = this.isZeroGravity() ? 0 : GRAVITY;
+    // Lunar Gravity (goes to 0 during a Zero-G Gravity Storm; halved for MK-4 Stingray when unladen; partially offset by buoyancy underwater)
+    let curGravity = this.isZeroGravity() ? 0 : GRAVITY;
+    if (ch.unladenGravityMult && cargoMass <= 0) {
+      curGravity *= ch.unladenGravityMult;
+    }
     l.vy += (submerged ? curGravity * 0.62 : curGravity) * dt;
 
     // Gentle Surface Wind in lower atmosphere (fades out cleanly as you ascend into space; none underwater!)
@@ -1890,8 +2118,8 @@ export class GameEngine {
       l.vx += (this.world.surfaceWind / totalMass) * 0.42 * atmoFactor * dt;
     }
 
-    // Fluid drag: mild atmospheric drag in air, heavy viscous friction underwater, strong drag when parachute open!
-    if (submerged) {
+    // Fluid drag: mild atmospheric drag in air, heavy viscous friction underwater (Spectral has no water drag!), strong drag when parachute open!
+    if (submerged && !ch.phaseGhost) {
       if (l.chuteOpen) l.chuteOpen = false;
       l.vx *= Math.pow(0.08, dt);
       l.vy *= Math.pow(0.14, dt);
@@ -1925,7 +2153,7 @@ export class GameEngine {
     }
 
     // Speed clamp
-    const maxSpd = submerged ? 95 : 280;
+    const maxSpd = submerged && !ch.phaseGhost ? 95 : 280;
     const spd = Math.hypot(l.vx, l.vy);
     if (spd > maxSpd) {
       l.vx = (l.vx / spd) * maxSpd;
@@ -2044,6 +2272,32 @@ export class GameEngine {
   }
 
   resolveTerrainCollision(l) {
+    // 0. Check Cast Away offshore island landing surface
+    if (this.castawayIsland) {
+      const isl = this.castawayIsland;
+      const footY = l.y + 8;
+      if (
+        l.x >= isl.x - isl.halfW &&
+        l.x <= isl.x + isl.halfW &&
+        footY >= isl.y - 1 &&
+        footY <= isl.y + 9 &&
+        l.vy > 0
+      ) {
+        const impactSpeed = Math.hypot(l.vx, l.vy);
+        if (impactSpeed <= l.safeLandingSpeed && Math.abs(l.angle) <= l.safeLandingAngle) {
+          l.y = isl.y - 8;
+          l.vx = 0;
+          l.vy = 0;
+          l.angle = 0;
+          l.angVel = 0;
+          l.landedGround = true;
+          this.audio.playLanding();
+          this.spawnLandingDust(l.x, isl.y);
+          return true;
+        }
+      }
+    }
+
     // 1. Check gentle Landing Pad touchdown first!
     // Pads are thin platforms: only a fast DOWNWARD hit is lethal. Skimming sideways across
     // one (or brushing its side) must never count as slamming into rock.
@@ -2062,7 +2316,7 @@ export class GameEngine {
         if (impactSpeed <= l.safeLandingSpeed && angleOk) {
           this.onSafePadLanding(pad, impactSpeed);
           return true;
-        } else if (verticalImpact > l.safeLandingSpeed * 1.45 && !this.debugInfiniteHealth) {
+        } else if (verticalImpact > l.safeLandingSpeed * 1.45 && !this.debugInfiniteHealth && !this.runStats.chassis.stats.phaseGhost) {
           // Red FAST! warning speed straight down onto the pad -> INSTA-KILL!
           l.hull = 0;
           this.spawnSparkBurst(l.x, l.y, '#ff3864', 24);
@@ -2136,8 +2390,8 @@ export class GameEngine {
       const dot = l.vx * ux + l.vy * uy;
       const normalImpact = Math.max(0, -dot);
 
-      // RED FAST! warning speed on terrain collision -> INSTA-KILL (God mode bounces instead of dying)
-      if (impactSpeed > l.safeLandingSpeed * 1.45 && !this.debugInfiniteHealth) {
+      // RED FAST! warning speed on terrain collision -> INSTA-KILL (God mode / Spectral bounce instead of dying)
+      if (impactSpeed > l.safeLandingSpeed * 1.45 && !this.debugInfiniteHealth && !this.runStats.chassis.stats.phaseGhost) {
         l.hull = 0;
         this.spawnSparkBurst(l.x, l.y, '#ff3864', 26);
         this.spawnSparkBurst(l.x, l.y, '#ffcf54', 18);
@@ -2241,8 +2495,11 @@ export class GameEngine {
     const m = this.activeMission;
     const att = this.attachedObj;
 
-    // Check if lander is carrying internal water cargo to its destination pad!
+    // Check if lander is carrying internal water cargo or finished meteor intercept at Base!
     if (m && m.type === 'water_haul' && m.pickedUp && pad.id === m.toPadId) {
+      this.completeActiveMission(pad, impactSpeed);
+    } else if (m && m.type === 'meteor_intercept' && pad.isBase && (m.meteorsDestroyed + m.baseHits >= m.totalMeteors)) {
+      m.reward = Math.max(0, Math.round(80 * (1 - (m.baseHits || 0) / (m.totalMeteors || 5))));
       this.completeActiveMission(pad, impactSpeed);
     }
 
@@ -2340,6 +2597,8 @@ export class GameEngine {
     m.completed = true;
     this.activeMission = null;
     this.oreNodes = [];
+    this.castawayIsland = null;
+    l.boosterActive = false;
     this.cargoBody.active = Boolean(this.attachedObj && !this.attachedObj.destroyed);
     this.syncMusicState();
 
@@ -2423,7 +2682,7 @@ export class GameEngine {
 
   detonateDynamite() {
     const l = this.lander;
-    if (l.crashed) return;
+    if (l.crashed || this.runStats.chassis.stats.phaseGhost) return;
     if (this.debugInfiniteHealth) {
       this.addPopup(l.x, l.y - 18, 'DYNAMITE SHIELDED (GOD)', '#ffcf54');
       return;
@@ -2476,7 +2735,7 @@ export class GameEngine {
     }
 
     const l = this.lander;
-    if (l.crashed) return;
+    if (l.crashed || this.runStats.chassis.stats.phaseGhost) return;
     const dist = Math.hypot(l.x - bx, l.y - by);
     if (dist > BLAST_RADIUS) return;
     if (!this.hasBlastLineOfSight(bx, by, l.x, l.y)) return;
@@ -2551,8 +2810,8 @@ export class GameEngine {
       this.detonateDynamite();
       return;
     }
-    if (this.debugInfiniteHealth) {
-      l.hull = l.maxHull;
+    if (this.debugInfiniteHealth || this.runStats.chassis.stats.phaseGhost) {
+      if (this.debugInfiniteHealth) l.hull = l.maxHull;
       return;
     }
     if (l.hurtTimer > 0) return;
@@ -2585,15 +2844,16 @@ export class GameEngine {
       this.detonateDynamite();
       return;
     }
-    if (this.debugInfiniteHealth) {
-      l.hull = l.maxHull;
+    if (this.debugInfiniteHealth || this.runStats.chassis.stats.phaseGhost) {
+      if (this.debugInfiniteHealth) l.hull = l.maxHull;
       return;
     }
     if (l.hurtTimer > 0) return;
 
     const raw = Math.max(8, (speed - 18) * 0.68 + extraDmg);
     const chDmg = this.runStats.chassis.stats.chassisDamageMult || 1.0;
-    const dmg = Math.round(raw * this.runStats.damageMult * chDmg);
+    const chImpDmg = this.runStats.chassis.stats.impactDamageMult || 1.0;
+    const dmg = Math.round(raw * this.runStats.damageMult * chDmg * chImpDmg);
     l.hull = Math.max(0, l.hull - dmg);
     l.hurtTimer = 0.55;
     l.healLock = Math.max(l.healLock || 0, 1.6);
@@ -2614,6 +2874,88 @@ export class GameEngine {
       this.triggerGameOver('HULL BREACHED');
     }
     this.cb.onHudUpdate(this);
+  }
+
+  canPadTeleport() {
+    const l = this.lander;
+    if (this.mode !== 'playing' || !this.world || !this.world.pads?.length) {
+      return { visible: false, ready: false, landed: false, carrying: false };
+    }
+    if (!this.runStats?.chassis?.stats?.padTeleport) {
+      return { visible: false, ready: false, landed: false, carrying: false };
+    }
+    const landed = Boolean(l.landedPad || l.landedGround);
+    const carrying = Boolean(
+      (this.attachedObj && !this.attachedObj.destroyed) ||
+      (this.activeMission && this.activeMission.pickedUp)
+    );
+    return {
+      visible: true,
+      landed,
+      carrying,
+      ready: !l.crashed && landed && !carrying && this.world.pads.length > 1
+    };
+  }
+
+  teleportToNextPad() {
+    return this.teleportToPad(1);
+  }
+
+  teleportToPad(dir = 1) {
+    const state = this.canPadTeleport();
+    if (!state.visible) return false;
+    const l = this.lander;
+    if (l.crashed) return false;
+    if (!state.landed) {
+      this.addPopup(l.x, l.y - 22, 'LAND TO WARP!', '#ff3864');
+      return false;
+    }
+    if (state.carrying) {
+      this.addPopup(l.x, l.y - 22, 'UNLOAD CARGO TO WARP!', '#ff3864');
+      return false;
+    }
+    const pads = this.world.pads;
+    if (!pads || pads.length < 2) return false;
+
+    const sortedPads = [...pads].sort((a, b) => a.x - b.x);
+    const step = dir < 0 ? -1 : 1;
+    let nextIdx = 0;
+    if (l.landedPad) {
+      const curIdx = sortedPads.indexOf(l.landedPad);
+      nextIdx = curIdx >= 0 ? (curIdx + step + sortedPads.length) % sortedPads.length : 0;
+    } else if (step > 0) {
+      const rightIdx = sortedPads.findIndex((p) => p.x > l.x + 8);
+      nextIdx = rightIdx >= 0 ? rightIdx : 0;
+    } else {
+      let leftIdx = -1;
+      for (let i = sortedPads.length - 1; i >= 0; i--) {
+        if (sortedPads[i].x < l.x - 8) {
+          leftIdx = i;
+          break;
+        }
+      }
+      nextIdx = leftIdx >= 0 ? leftIdx : sortedPads.length - 1;
+    }
+    const targetPad = sortedPads[nextIdx];
+
+    this.spawnSparkBurst(l.x, l.y, '#c084fc', 16);
+    this.spawnSparkBurst(l.x, l.y, '#00f5ff', 10);
+
+    l.x = targetPad.x;
+    l.inWater = false;
+    l.landedGround = false;
+    this.onSafePadLanding(targetPad, 0);
+    this.resetCargoBody();
+    this.camera.x = l.x;
+    this.camera.y = l.y;
+    this.camera.targetX = l.x;
+    this.camera.targetY = l.y;
+
+    this.spawnSparkBurst(l.x, l.y, '#c084fc', 18);
+    this.spawnSparkBurst(l.x, l.y, '#00f5ff', 12);
+    this.addPopup(l.x, l.y - 28, `PHASE WARP → ${targetPad.name || 'PAD'}`, '#c084fc');
+    this.cb.onHudUpdate(this);
+    return true;
   }
 
   triggerGameOver(reason) {
@@ -3204,13 +3546,14 @@ export class GameEngine {
       }
     }
 
-    // Continuous Point-Defense Laser: burns nearby meteors over 3.0s base (scales faster with Laser Power upgrades!)
+    // Continuous Point-Defense Laser (also enabled for BASE METEOR INTERCEPT mission!)
     this.defenseBeams = [];
     if (this.pointDefenseCd > 0) {
       this.pointDefenseCd = Math.max(0, this.pointDefenseCd - dt);
     }
-    if (this.runStats.perks.pointDefense && !l.crashed && l.empTimer <= 0 && this.meteors.length > 0) {
-      const PD_RANGE = 98;
+    const canLaserMeteors = this.runStats.perks.pointDefense || this.activeMission?.type === 'meteor_intercept';
+    if (canLaserMeteors && !l.crashed && l.empTimer <= 0 && this.meteors.length > 0) {
+      const PD_RANGE = this.activeMission?.type === 'meteor_intercept' ? 115 : 98;
       let bestIdx = -1;
       let bestDist = PD_RANGE;
       for (let i = 0; i < this.meteors.length; i++) {
@@ -3261,6 +3604,10 @@ export class GameEngine {
           this.spawnSparkBurst(m.x, m.y, '#ffcf54', 10);
           this.addPopup(m.x, m.y - 10, 'ZAP!', '#00f5ff');
           this.audio.playMeteorImpact();
+          if (m.isInterceptTarget && this.activeMission?.type === 'meteor_intercept') {
+            this.activeMission.meteorsDestroyed = (this.activeMission.meteorsDestroyed || 0) + 1;
+            this.checkMeteorInterceptDone();
+          }
         }
       }
     }
@@ -3285,8 +3632,8 @@ export class GameEngine {
         });
       }
 
-      // Check hit against airborne/outpost lander (Base pad has protective dome shield; otherwise INSTA-KILL!)
-      if (!l.crashed) {
+      // Check hit against airborne/outpost lander (Base pad has protective dome shield; Spectral phases right through!)
+      if (!l.crashed && !this.runStats.chassis.stats.phaseGhost) {
         const dist = Math.hypot(m.x - l.x, m.y - l.y);
         if (dist < m.r + l.radius + 1) {
           l.hull = 0;
@@ -3305,6 +3652,15 @@ export class GameEngine {
       const ty = Math.floor(m.y / TILE_SIZE);
       if (tx >= 0 && tx < this.world.cols && ty >= 0 && ty < this.world.rows) {
         if (this.world.getTile(tx, ty) !== TILE.AIR) {
+          if (m.isInterceptTarget && this.activeMission?.type === 'meteor_intercept') {
+            const basePad = this.world.pads.find((p) => p.isBase);
+            if (basePad && Math.abs(m.x - basePad.x) <= basePad.widthPx * 1.1) {
+              this.activeMission.baseHits = (this.activeMission.baseHits || 0) + 1;
+              const pen = Math.round(80 / (this.activeMission.totalMeteors || 5));
+              this.addPopup(basePad.x, basePad.y - 22, `BASE HIT! -${pen} ₵`, '#ff3864');
+            }
+            this.checkMeteorInterceptDone();
+          }
           this.spawnSparkBurst(m.x, m.y, '#ff59a3', 10);
           this.spawnSparkBurst(m.x, m.y, '#ffcf54', 7);
           this.meteorBlast(m.x, m.y);
@@ -3349,7 +3705,7 @@ export class GameEngine {
 
       // Stalactite collision -> INSTA-KILL regardless of speed!
       if (p.type === 'stalactite_sm' || p.type === 'stalactite_lg') {
-        if (this.debugInfiniteHealth) continue;
+        if (this.debugInfiniteHealth || this.runStats.chassis.stats.phaseGhost) continue;
         const h = p.type === 'stalactite_lg' ? 18 : 11;
         const w = p.type === 'stalactite_lg' ? 5.8 : 3.8;
         const sx = p.x + 4;
@@ -3456,7 +3812,7 @@ export class GameEngine {
 
   updateCollectibles(dt) {
     const l = this.lander;
-    if (l.crashed) return;
+    if (l.crashed || this.runStats.chassis.stats.phaseGhost) return;
     const pullR = this.runStats.scoopRadius;
 
     for (const c of this.world.collectibles) {
@@ -3489,6 +3845,285 @@ export class GameEngine {
     }
   }
 
+  spawnRecoveryObject(c) {
+    if (!this.world) return;
+    const { cols, rows, surfaceY, shorelineDist, pads } = this.world;
+    const minTx = (shorelineDist || 30) + 8;
+    const maxTx = cols - minTx;
+    const candidates = [];
+    for (let tx = minTx; tx <= maxTx; tx += 3) {
+      const nearPad = pads.some((p) => !p.isCave && Math.abs(tx - Math.round(p.x / TILE_SIZE)) < 14);
+      if (nearPad) continue;
+      let ty = 10;
+      while (ty < rows - 6 && this.world.getTile(tx, ty) === TILE.AIR) ty++;
+      if (ty >= this.world.seaLevelPx / TILE_SIZE - 1) continue;
+      if (this.world.getWater && this.world.getWater(tx, ty - 1) > 0) continue;
+      const leftH = surfaceY[Math.max(0, tx - 1)] || ty;
+      const rightH = surfaceY[Math.min(cols - 1, tx + 1)] || ty;
+      if (Math.abs(leftH - ty) <= 2 && Math.abs(rightH - ty) <= 2) {
+        if (!this.isSpotOccupied(tx * TILE_SIZE + 4, ty * TILE_SIZE, 22)) {
+          candidates.push({ tx, ty });
+        }
+      }
+    }
+    const spot = candidates.length > 0
+      ? candidates[Math.floor(Math.random() * candidates.length)]
+      : { tx: Math.round(cols * 0.25), ty: surfaceY[Math.round(cols * 0.25)] || 44 };
+
+    this.worldObjects.push({
+      id: `cargo_${c.id}`,
+      kind: 'mission_cargo',
+      missionId: c.id,
+      sourcePadId: c.fromPadId,
+      x: spot.tx * TILE_SIZE + 4,
+      y: spot.ty * TILE_SIZE - 4.8,
+      vx: 0,
+      vy: 0,
+      r: 5.2,
+      mass: c.mass || 0.5,
+      cargoStyle: c.cargoStyle || 'crashed_pod',
+      explosive: Boolean(c.explosive),
+      fragile: Boolean(c.fragile),
+      isPassenger: false,
+      attached: false,
+      droppedInAir: false,
+      inWater: false,
+      resting: true,
+      destroyed: false
+    });
+  }
+
+  spawnCastawayIsland(c) {
+    if (!this.world) return;
+    const leftSide = Math.random() < 0.5;
+    const distPx = (c.islandDistTiles || 20) * TILE_SIZE;
+    const ix = leftSide ? -distPx : this.world.widthPx + distPx;
+    const iy = this.world.seaLevelPx - 6;
+    this.castawayIsland = {
+      x: ix,
+      y: iy,
+      halfW: 24,
+      widthPx: 48
+    };
+    this.worldObjects.push({
+      id: `cargo_${c.id}`,
+      kind: 'mission_cargo',
+      missionId: c.id,
+      sourcePadId: c.fromPadId,
+      x: ix + 6,
+      y: iy - 4.2,
+      vx: 0,
+      vy: 0,
+      r: 4.2,
+      mass: c.mass || 0.16,
+      cargoStyle: 'passenger',
+      explosive: false,
+      fragile: false,
+      isPassenger: true,
+      attached: false,
+      droppedInAir: false,
+      inWater: false,
+      resting: true,
+      destroyed: false
+    });
+  }
+
+  launchOrbitalSatellite() {
+    const m = this.activeMission;
+    if (!m || m.type !== 'satellite_launch' || m.launched) return;
+    m.launched = true;
+    const l = this.lander;
+    const altM = this.getAltitudeMeters();
+    const success = altM >= m.goalAltM;
+    const sin = Math.sin(l.angle);
+    const cos = Math.cos(l.angle);
+
+    this.launchedSatellite = {
+      x: l.x + sin * 11,
+      y: l.y - cos * 11,
+      vx: l.vx + sin * (success ? 20 : 12),
+      vy: l.vy - cos * (success ? 65 : 28),
+      angle: l.angle,
+      success,
+      life: 0
+    };
+
+    if (success) {
+      this.audio.playDelivery();
+      this.spawnSparkBurst(l.x, l.y - 10, '#00f5ff', 22);
+      this.spawnSparkBurst(l.x, l.y - 10, '#ffcf54', 14);
+      this.addPopup(l.x, l.y - 22, 'ORBITAL INSERTION!', '#00f5ff');
+      this.completeActiveMission(null, 0);
+    } else {
+      this.audio.playWarning();
+      this.addPopup(l.x, l.y - 22, `TOO LOW (${altM}M/${m.goalAltM}M)!`, '#ff3864');
+      this.cb.onToast(`RELEASED BELOW ${m.goalAltM}M — SATELLITE FALLING!`, true);
+      this.cb.onHudUpdate(this);
+    }
+  }
+
+  checkMeteorInterceptDone() {
+    const m = this.activeMission;
+    if (!m || m.type !== 'meteor_intercept') return;
+    if ((m.meteorsDestroyed || 0) + (m.baseHits || 0) >= (m.totalMeteors || 5)) {
+      if (this.lander.landedPad?.isBase) {
+        m.reward = Math.max(0, Math.round(80 * (1 - (m.baseHits || 0) / (m.totalMeteors || 5))));
+        this.completeActiveMission(this.lander.landedPad, 0);
+      } else {
+        const pay = Math.max(0, Math.round(80 * (1 - (m.baseHits || 0) / (m.totalMeteors || 5))));
+        this.cb.onToast(`ALL METEORS CLEARED! LAND AT BASE FOR ${pay} ₵`, false);
+      }
+      this.cb.onHudUpdate(this);
+    }
+  }
+
+  updateSpecialMissions(dt) {
+    // Update detached/launched satellite flight (orbit ascent OR falling back to surface!)
+    if (this.launchedSatellite) {
+      const sat = this.launchedSatellite;
+      sat.life += dt;
+      if (sat.success) {
+        sat.vy -= 130 * dt;
+        sat.x += sat.vx * dt;
+        sat.y += sat.vy * dt;
+        sat.angle *= 0.94;
+        if (Math.random() < 0.75) {
+          this.particles.push({
+            x: sat.x,
+            y: sat.y + 5,
+            vx: sat.vx * 0.2 + (Math.random() - 0.5) * 14,
+            vy: sat.vy * 0.2 + 35,
+            life: 0.35,
+            maxLife: 0.35,
+            size: 1.8,
+            color: Math.random() < 0.5 ? '#00f5ff' : '#ffcf54'
+          });
+        }
+        if (sat.life > 4.5) {
+          this.launchedSatellite = null;
+        }
+      } else {
+        sat.vy += GRAVITY * dt;
+        sat.x += sat.vx * dt;
+        sat.y += sat.vy * dt;
+        sat.angle += 2.6 * dt;
+        const tx = Math.floor(sat.x / TILE_SIZE);
+        const ty = Math.floor(sat.y / TILE_SIZE);
+        const hitTerrain =
+          this.world &&
+          tx >= 0 &&
+          tx < this.world.cols &&
+          ty >= 0 &&
+          ty < this.world.rows &&
+          this.world.getTile(tx, ty) !== TILE.AIR;
+        const hitWater = Boolean(this.getWaterAt(sat.x, sat.y));
+        if (hitTerrain || hitWater || sat.life > 12) {
+          this.spawnSparkBurst(sat.x, sat.y, '#ff3864', 24);
+          this.spawnSparkBurst(sat.x, sat.y, '#ffcf54', 18);
+          this.audio.playMeteorImpact();
+          this.shake = 7;
+          this.addPopup(sat.x, sat.y - 14, 'SATELLITE LOST!', '#ff3864');
+          this.launchedSatellite = null;
+          if (this.activeMission?.type === 'satellite_launch') {
+            this.activeMission = null;
+            this.cb.onToast('SATELLITE CRASHED ON SURFACE — CONTRACT FAILED', true);
+            this.cb.onHudUpdate(this);
+          }
+        }
+      }
+    }
+
+    const m = this.activeMission;
+    if (!m || this.lander.crashed) return;
+    const l = this.lander;
+    const att = this.attachedObj;
+
+    // 1. Thermal Core cooling / overheating timer
+    if (m.type === 'thermal_core') {
+      const coreObj = this.worldObjects.find((o) => o.kind === 'mission_cargo' && o.missionId === m.id && !o.destroyed);
+      if (coreObj && (m.pickedUp || m.thermalStarted)) {
+        m.thermalStarted = true;
+        const carried = Boolean(att && att.id === coreObj.id && att.attached);
+        const inWater = carried ? l.inWater : coreObj.inWater;
+        let inWaterfall = false;
+        if (this.world?.waterfalls) {
+          const tx = carried ? l.x : coreObj.x;
+          const ty = carried ? l.y : coreObj.y;
+          inWaterfall = this.world.waterfalls.some(
+            (wf) => Math.abs(tx - wf.x) < wf.width * 0.5 + 6 && ty >= wf.topY - 2 && ty <= wf.bottomY + 2
+          );
+        }
+        if (inWater || inWaterfall) {
+          m.thermalTimer = Math.min(m.thermalMax || 26, (m.thermalTimer ?? 26) + 6.5 * dt);
+          if (Math.random() < 0.35) {
+            this.particles.push({
+              x: (carried ? l.x : coreObj.x) + (Math.random() - 0.5) * 8,
+              y: (carried ? l.y : coreObj.y) - 2,
+              vx: (Math.random() - 0.5) * 18,
+              vy: -18 - Math.random() * 14,
+              life: 0.35,
+              maxLife: 0.35,
+              size: 1.5,
+              color: '#7df9ff'
+            });
+          }
+        } else {
+          const drain = carried ? 1.0 : 0.65;
+          m.thermalTimer = Math.max(0, (m.thermalTimer ?? 26) - drain * dt);
+        }
+
+        if (m.thermalTimer <= 0) {
+          coreObj.destroyed = true;
+          this.spawnSparkBurst(coreObj.x, coreObj.y, '#ff3864', 28);
+          this.spawnSparkBurst(coreObj.x, coreObj.y, '#ffcf54', 20);
+          this.audio.playMeteorImpact();
+          this.shake = 9;
+          if (carried) {
+            this.attachedObj = null;
+            this.cargoBody.active = false;
+            l.hull = 0;
+            this.triggerGameOver('THERMAL CORE OVERHEATED!');
+          } else {
+            this.activeMission = null;
+            this.addPopup(coreObj.x, coreObj.y - 14, 'CORE DETONATED SAFELY', '#ffcf54');
+            this.cb.onToast('THERMAL CORE OVERHEATED ON THE GROUND — CONTRACT FAILED', true);
+            this.cb.onHudUpdate(this);
+          }
+          return;
+        }
+      }
+    }
+
+    // 2. Base Meteor Intercept staggered wave spawner
+    if (m.type === 'meteor_intercept' && (m.meteorsSpawned || 0) < (m.totalMeteors || 5)) {
+      m.meteorCd = (m.meteorCd ?? 1.4) - dt;
+      if (m.meteorCd <= 0) {
+        m.meteorCd = 2.4;
+        m.meteorsSpawned = (m.meteorsSpawned || 0) + 1;
+        const basePad = this.world?.pads?.find((p) => p.isBase);
+        if (basePad) {
+          const targetX = basePad.x + (Math.random() - 0.5) * 44;
+          const spawnY = Math.min(this.camera.y - 220, basePad.y - 240);
+          const vx = (Math.random() - 0.5) * 26;
+          const vy = 48 + Math.random() * 18;
+          const tFall = Math.max(1, (basePad.y - spawnY) / vy);
+          this.meteors.push({
+            x: targetX - vx * tFall,
+            y: spawnY,
+            vx,
+            vy,
+            r: 4.8,
+            rot: Math.random() * Math.PI * 2,
+            rotSpd: (Math.random() - 0.5) * 6,
+            hp: 1.4,
+            maxHp: 1.4,
+            isInterceptTarget: true
+          });
+        }
+      }
+    }
+  }
+
   spawnOreNodes(count = 3, color = '#ff9d3b', hiColor = '#ffcf54') {
     this.oreNodes = [];
     if (!this.world) return;
@@ -3517,7 +4152,7 @@ export class GameEngine {
             tx <= (p.shelfRight ?? p.tileX + p.tileW + 2) + 2 &&
             Math.abs(ty - p.tileY) <= 6
         );
-        if (!nearPad) {
+        if (!nearPad && !this.isSpotOccupied(tx * TILE_SIZE + 4, ty * TILE_SIZE, 20)) {
           candidates.push({ tx, ty });
         }
       }
@@ -3698,7 +4333,7 @@ export class GameEngine {
         }
       }
 
-      if (!l.crashed && !(l.landedPad?.isBase) && Math.hypot(b.x - l.x, b.y - l.y) < l.radius + 3.2) {
+      if (!l.crashed && !(l.landedPad?.isBase) && !this.runStats.chassis.stats.phaseGhost && Math.hypot(b.x - l.x, b.y - l.y) < l.radius + 3.2) {
         this.alienBolts.splice(i, 1);
         if (this.debugInfiniteHealth) {
           this.spawnSparkBurst(l.x, l.y, '#00f5ff', 6);
@@ -3758,7 +4393,7 @@ export class GameEngine {
           tent.lashCd = (tent.lashCd ?? 0.9) - dt;
           if (tent.lashCd <= 0) {
             tent.lashCd = 1.25 + Math.random() * 0.55;
-            if (!this.debugInfiniteHealth) {
+            if (!this.debugInfiniteHealth && !this.runStats.chassis.stats.phaseGhost) {
               const armorLvl = this.runStats.upgrades.hull || 0;
               const armorMult = Math.max(0.28, 1 - armorLvl * 0.14);
               const chDmg = this.runStats.chassis.stats.chassisDamageMult || 1.0;
@@ -4054,7 +4689,7 @@ export class GameEngine {
   }
 
   // --- PARTICLES & FLOATING POPUPS ---
-  spawnThrusterParticles(l, power) {
+  spawnThrusterParticles(l, power, boosting = false) {
     const sin = Math.sin(l.angle);
     const cos = Math.cos(l.angle);
     const count = power > 0.85 ? 2 : 1;
@@ -4070,7 +4705,9 @@ export class GameEngine {
         life: 0.22 + Math.random() * 0.16,
         maxLife: 0.36,
         size: Math.random() < 0.4 ? 2 : 1,
-        color: Math.random() < 0.45 ? PALETTE.flameMid : Math.random() < 0.7 ? PALETTE.flameOuter : '#c7d5e2'
+        color: boosting
+          ? (Math.random() < 0.45 ? '#ff9d3b' : Math.random() < 0.8 ? '#ffcf54' : '#ff5938')
+          : (Math.random() < 0.45 ? PALETTE.flameMid : Math.random() < 0.7 ? PALETTE.flameOuter : '#c7d5e2')
       });
     }
   }

@@ -23,11 +23,11 @@ export const CHASSIS_LIST = [
   },
   {
     id: 'dart',
-    name: 'MK-2 CRYSTAL DART',
-    tag: 'CAVE RACER',
-    desc: 'Ultra-nimble delta-wing cave specialist with thrifty burn and built-in floodlight.',
+    name: 'MK-2 VALKYRIE PRIME',
+    tag: 'AEROSPACE',
+    desc: 'Gull-wing dropship with spherical cryo-tanks, thrifty burn & built-in floodlight.',
     uniqueBuff: { name: 'PLASMA MINING RIG', desc: '+50% crystal mining & combat laser power' },
-    costCrystals: 20,
+    costCrystals: 10,
     stats: {
       thrust: 162,
       maxFuel: 100,
@@ -43,11 +43,11 @@ export const CHASSIS_LIST = [
   },
   {
     id: 'mantis',
-    name: 'MK-3 NEON MANTIS',
-    tag: 'ACROBAT',
-    desc: 'Twin-boom gull-wing lander with long shock struts and ultra-forgiving touchdown tolerance.',
+    name: 'MK-3 CENTURION',
+    tag: 'ASSAULT',
+    desc: 'Armored assault dropship with shoulder pauldrons, dual laser array, and forgiving shock struts.',
     uniqueBuff: { name: 'DUAL LASER ARRAY', desc: 'Fires 2 laser beams simultaneously at nearby targets' },
-    costCrystals: 40,
+    costCrystals: 20,
     stats: {
       thrust: 154,
       maxFuel: 118,
@@ -63,11 +63,11 @@ export const CHASSIS_LIST = [
   },
   {
     id: 'saucer',
-    name: 'MK-4 SOLAR SAUCER',
-    tag: 'CRUISER',
-    desc: 'Retro-synth flying saucer with ultra-thrifty thrusters, magnetic scoop, and silk-smooth gyro.',
-    uniqueBuff: { name: 'SOLAR COLLECTOR', desc: 'Regenerates +2.5 fuel/sec automatically in surface sunlight' },
-    costCrystals: 60,
+    name: 'MK-4 STINGRAY',
+    tag: 'GLIDE WING',
+    desc: 'Cobalt-and-silver delta wing with ultra-thrifty thrusters, magnetic scoop, and silk-smooth gyro.',
+    uniqueBuff: { name: 'ZERO-G GLIDE FIELD', desc: 'Experiences 50% less gravity pull when unladen with cargo' },
+    costCrystals: 30,
     stats: {
       thrust: 152,
       maxFuel: 135,
@@ -79,16 +79,16 @@ export const CHASSIS_LIST = [
       cargoMassFactor: 0.85,
       bonusGyro: 0.35,
       bonusScoop: 24,
-      solarRegen: 2.5
+      unladenGravityMult: 0.5
     }
   },
   {
     id: 'crab',
-    name: 'MK-5 ORBITAL CRAB',
+    name: 'MK-5 GOLIATH RIG',
     tag: 'MINING RIG',
-    desc: 'Heavy grapple-claw cavern hauler with massive hull, built-in floodlight, and bonus crystal yields.',
+    desc: 'Heavy industrial rig with radiator fins, exposed winch drum, massive hull & built-in floodlight.',
     uniqueBuff: { name: 'MAG-WINCH LIFTER', desc: 'Carried cargo, relics & boulders weigh 65% less' },
-    costCrystals: 80,
+    costCrystals: 40,
     stats: {
       thrust: 166,
       maxFuel: 150,
@@ -104,11 +104,11 @@ export const CHASSIS_LIST = [
   },
   {
     id: 'valkyrie',
-    name: 'MK-6 VALKYRIE RING',
+    name: 'MK-6 SOLAR SAUCER',
     tag: 'PROTOTYPE',
-    desc: 'Halo-ring prestige courier with high thrust, dual-tier floodlight, crystal radar, and +20% ₵ pay.',
+    desc: 'Retro-synth flying saucer with high thrust, dual-tier floodlight, crystal radar, and +20% ₵ pay.',
     uniqueBuff: { name: 'AEGIS PHASE SHIELD', desc: '-35% hull damage from impacts, alien fire & tentacles' },
-    costCrystals: 100,
+    costCrystals: 50,
     stats: {
       thrust: 176,
       maxFuel: 145,
@@ -122,6 +122,71 @@ export const CHASSIS_LIST = [
       bonusRadar: true,
       bonusPayoutMult: 1.2,
       chassisDamageMult: 0.65
+    }
+  },
+  {
+    id: 'spectral',
+    name: 'MK-7 SPECTRAL',
+    tag: 'PHASE GHOST',
+    desc: 'Translucent neon-mint stealth craft that phases through lasers, meteors, waterfalls, water drag & collision damage.',
+    uniqueBuff: { name: 'SPECTRAL PHASE', desc: 'Immune to collision damage, tentacles, water drag & waterfalls; alien lasers & meteors pass right through' },
+    costCrystals: 60,
+    stats: {
+      thrust: 182,
+      maxFuel: 155,
+      fuelBurn: 11.8,
+      maxHull: 120,
+      safeSpeed: 64,
+      safeAngle: 0.60,
+      turnRate: 3.6,
+      cargoMassFactor: 0.60,
+      bonusLight: 2,
+      bonusRadar: true,
+      bonusScoop: 28,
+      bonusGyro: 0.35,
+      phaseGhost: true
+    }
+  },
+  {
+    id: 'tarantula',
+    name: 'MK-8 TARANTULA',
+    tag: 'SHOCK WALKER',
+    desc: 'Charcoal-and-amber arachnid lander with four articulated shock legs built to absorb brutal landings.',
+    uniqueBuff: { name: 'ARACHNID SHOCK LEGS', desc: 'Legs absorb +40% faster impacts & take 50% less collision damage' },
+    costCrystals: 70,
+    stats: {
+      thrust: 174,
+      maxFuel: 160,
+      fuelBurn: 13.0,
+      maxHull: 165,
+      safeSpeed: 90,
+      safeAngle: 0.72,
+      turnRate: 3.1,
+      cargoMassFactor: 0.55,
+      bonusLight: 2,
+      impactDamageMult: 0.5
+    }
+  },
+  {
+    id: 'phantasm',
+    name: 'MK-9 PHANTASM',
+    tag: 'VOID WRAITH',
+    desc: 'Indigo-and-violet hooded stealth craft that can phase-warp directly to another landing pad when unladen.',
+    uniqueBuff: { name: 'PAD PHASE WARP', desc: 'Press T or tap WARP PAD to teleport to another pad when not carrying anything' },
+    costCrystals: 80,
+    stats: {
+      thrust: 184,
+      maxFuel: 155,
+      fuelBurn: 11.4,
+      maxHull: 130,
+      safeSpeed: 64,
+      safeAngle: 0.58,
+      turnRate: 3.7,
+      cargoMassFactor: 0.60,
+      bonusLight: 2,
+      bonusRadar: true,
+      bonusGyro: 0.35,
+      padTeleport: true
     }
   }
 ];
@@ -232,6 +297,17 @@ export const PERK_POOL = [
     apply: (run) => {
       run.perks.pointDefense = true;
       run.laserPowerMult = (run.laserPowerMult ?? 1.0) * 0.65;
+    }
+  },
+  {
+    id: 'afterburner',
+    name: 'AFTERBURNER BOOST',
+    tag: 'THRUST',
+    boon: 'Hold Shift / A / slide up on thrusters for 2× thrust',
+    curse: '1.5× fuel draw while boosting',
+    desc: 'Hold Shift, Gamepad A, or push up on thruster buttons for 2× thrust at 1.5× fuel draw.',
+    apply: (run) => {
+      run.perks.afterburner = true;
     }
   },
   {
@@ -366,7 +442,10 @@ export const WORKSHOP_UPGRADES = [
 export const DEFAULT_KEY_BINDS = {
   steerLeft: ['ArrowLeft', 'KeyA'],
   steerRight: ['ArrowRight', 'KeyD'],
-  thrustBoth: ['ArrowUp', 'KeyW'],
+  thrustBoth: ['KeyW'],
+  zoomIn: ['ArrowUp'],
+  zoomOut: ['ArrowDown'],
+  boost: ['ShiftLeft', 'ShiftRight'],
   winch: ['Space'],
   chute: ['ControlLeft', 'ControlRight'],
   recenter: ['KeyC'],
@@ -377,6 +456,7 @@ export const DEFAULT_KEY_BINDS = {
 export const DEFAULT_PAD_BINDS = {
   thrustLeft: 4,
   thrustRight: 5,
+  boost: 0,
   winch: 2,
   chute: 3,
   recenter: 10,
@@ -385,9 +465,15 @@ export const DEFAULT_PAD_BINDS = {
 
 function mergeKeyBinds(saved) {
   const out = {};
+  const migratingZoom = saved && saved.zoomIn === undefined;
   for (const [k, def] of Object.entries(DEFAULT_KEY_BINDS)) {
     const val = saved?.[k];
-    out[k] = Array.isArray(val) && val.length > 0 ? [...val] : [...def];
+    let list = Array.isArray(val) && val.length > 0 ? [...val] : [...def];
+    if (migratingZoom && k === 'thrustBoth') {
+      list = list.filter((c) => c !== 'ArrowUp');
+      if (list.length === 0) list = [...def];
+    }
+    out[k] = list;
   }
   return out;
 }

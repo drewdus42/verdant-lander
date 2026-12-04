@@ -155,6 +155,7 @@ export class GamepadManager {
     const thrustLeft = settings.invertBumpers ? rawRight : rawLeft;
     const thrustRight = settings.invertBumpers ? rawLeft : rawRight;
     this.engine.setGamepadThrusters(thrustLeft, thrustRight);
+    this.engine.setGamepadBoost(this.isPressed(gp, btnIdx('boost')));
 
     // 2. Left Thumbstick (axes 0, 1) = Smooth Camera Pan!
     const ax = gp.axes[0] || 0;

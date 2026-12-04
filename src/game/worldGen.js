@@ -1565,7 +1565,7 @@ export function generateSector(sectorNum, seedInput) {
     getWater
   };
 
-  if (rand() < 0.10) {
+  if (rand() < 0.25) {
     spawnEasterEggOnWorld(world, rand);
   }
   return world;

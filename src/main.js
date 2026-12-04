@@ -21,6 +21,10 @@ const hudToast = document.getElementById('hud-toast');
 const btnPause = document.getElementById('btn-pause');
 const btnRefocus = document.getElementById('btn-refocus');
 const btnContracts = document.getElementById('btn-contracts');
+const btnWarpPrev = document.getElementById('btn-warp-prev');
+const btnWarpNext = document.getElementById('btn-warp-next');
+const btnWarpPrevTouch = document.getElementById('btn-warp-prev-touch');
+const btnWarpNextTouch = document.getElementById('btn-warp-next-touch');
 const chuteBtns = Array.from(document.querySelectorAll('.chute-btn'));
 const winchBtns = Array.from(document.querySelectorAll('.winch-btn'));
 const touchControls = document.getElementById('touch-controls');
@@ -80,6 +84,10 @@ function updateHud(engine) {
     hudBanner.classList.add('hidden');
     chuteBtns.forEach((b) => b.classList.add('hidden'));
     winchBtns.forEach((b) => b.classList.add('hidden'));
+    btnWarpPrev.classList.add('hidden');
+    btnWarpNext.classList.add('hidden');
+    btnWarpPrevTouch.classList.add('hidden');
+    btnWarpNextTouch.classList.add('hidden');
     btnThrustLeft.classList.remove('pressed');
     btnThrustRight.classList.remove('pressed');
     return;
@@ -93,6 +101,18 @@ function updateHud(engine) {
 
   const atBase = Boolean(engine.lander.landedPad?.isBase);
   btnContracts.classList.toggle('hidden', !atBase);
+  const warpState = engine.canPadTeleport ? engine.canPadTeleport() : { visible: false, ready: false, landed: false, carrying: false };
+  const warpHint = !warpState.landed ? 'Land to warp' : warpState.carrying ? 'Unload cargo to warp' : '';
+  for (const [btn, label] of [[btnWarpPrev, 'Warp to Previous Pad (Shift+T)'], [btnWarpNext, 'Warp to Next Pad (T)']]) {
+    btn.classList.toggle('hidden', !warpState.visible);
+    btn.disabled = !warpState.ready;
+    btn.title = warpState.ready ? label : warpHint;
+  }
+  const showTouchWarp = Boolean(warpState.visible && warpState.landed);
+  btnWarpPrevTouch.classList.toggle('hidden', !showTouchWarp);
+  btnWarpNextTouch.classList.toggle('hidden', !showTouchWarp);
+  btnWarpPrevTouch.disabled = !warpState.ready;
+  btnWarpNextTouch.disabled = !warpState.ready;
   updateCameraButton(engine);
 
   // Update small Parachute Deploy / Repack buttons above each thruster button
@@ -123,7 +143,13 @@ function updateHud(engine) {
   // Update Attach / Detach Winch buttons above both thruster buttons
   const ws = engine.getWinchState ? engine.getWinchState() : { mode: 'none', obj: null };
   if (ws.mode === 'detach') {
-    const lbl = ws.obj?.kind === 'boulder' ? 'DETACH BOULDER' : ws.obj?.kind === 'relic_crate' ? 'DETACH RELIC' : 'DETACH CARGO';
+    const lbl = ws.obj?.kind === 'satellite_payload'
+      ? 'LAUNCH SAT'
+      : ws.obj?.kind === 'boulder'
+        ? 'DETACH BOULDER'
+        : ws.obj?.kind === 'relic_crate'
+          ? 'DETACH RELIC'
+          : 'DETACH CARGO';
     winchBtns.forEach((b) => {
       b.classList.remove('hidden');
       b.classList.add('detach');
@@ -165,6 +191,47 @@ function updateHud(engine) {
         hudBanner.textContent = `${evPrefix}${m.oreType || 'ORE'} CRATE ABOARD -> DELIVER TO ${m.toName} (+${Math.round(20 * rs.payoutMult)} ₵)${relicSuffix}`;
       } else {
         hudBanner.textContent = `${evPrefix}${m.oreType || 'ORE'} MINING: ${m.oresDelivered || 0}/${m.oreCount || 3} DELIVERED · LASER ORE & HAUL CRATES${relicSuffix}`;
+      }
+    } else if (m.type === 'pod_recovery') {
+      if (!m.pickedUp) {
+        hudBanner.textContent = `${evPrefix}RECOVER ${m.title} -> TOW BACK TO ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} ₵)${relicSuffix}`;
+      } else {
+        hudBanner.textContent = `${evPrefix}${m.explosive ? '⚠ CAREFUL! ' : ''}TOWING ${m.title} -> ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} ₵)${relicSuffix}`;
+      }
+    } else if (m.type === 'thermal_core') {
+      const t = Math.max(0, m.thermalTimer ?? m.thermalMax ?? 26);
+      if (!m.pickedUp && !m.thermalStarted) {
+        hudBanner.textContent = `${evPrefix}PICKUP THERMAL CORE @ ${m.fromName} -> ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} ₵)${relicSuffix}`;
+      } else {
+        const warn = t < 8 ? '⚠ COOL IN WATER OR DROP! ' : 'COOL IN WATER · ';
+        hudBanner.textContent = `${evPrefix}${warn}CORE TEMP TIMER: ${t.toFixed(1)}s -> ${m.toName}${relicSuffix}`;
+      }
+    } else if (m.type === 'meteor_intercept') {
+      const total = m.totalMeteors || 5;
+      const done = (m.meteorsDestroyed || 0) + (m.baseHits || 0);
+      const curPay = Math.max(0, Math.round(80 * (1 - (m.baseHits || 0) / total) * rs.payoutMult));
+      if (done >= total) {
+        hudBanner.textContent = `${evPrefix}METEORS CLEARED (${m.meteorsDestroyed}/${total}) -> LAND AT BASE (+${curPay} ₵)${relicSuffix}`;
+      } else {
+        hudBanner.textContent = `${evPrefix}INTERCEPT METEORS: ${m.meteorsDestroyed || 0}/${total} SHOT · ${m.baseHits || 0} HITS (PAYOUT ${curPay} ₵)${relicSuffix}`;
+      }
+    } else if (m.type === 'satellite_launch') {
+      const altM = engine.getAltitudeMeters ? engine.getAltitudeMeters() : 0;
+      if (m.launched) {
+        hudBanner.textContent = `${evPrefix}⚠ SATELLITE RELEASED BELOW ${m.goalAltM}M — FALLING TO SURFACE!${relicSuffix}`;
+      } else {
+        const stageTxt = !m.boosterDetached
+          ? `BOOSTER ACTIVE (SEP @ ${m.boosterDetachAltM}M)`
+          : altM >= m.goalAltM
+            ? 'AT ORBIT ALT! PRESS DETACH TO LAUNCH!'
+            : `CLIMB TO ${m.goalAltM}M`;
+        hudBanner.textContent = `${evPrefix}ALT: ${altM}M / GOAL: ${m.goalAltM}M · ${stageTxt}${relicSuffix}`;
+      }
+    } else if (m.type === 'cast_away') {
+      if (!m.pickedUp) {
+        hudBanner.textContent = `${evPrefix}CAST AWAY: RESCUE SURVIVOR ON OFFSHORE ISLAND (+${Math.round(m.reward * rs.payoutMult)} ₵)${relicSuffix}`;
+      } else {
+        hudBanner.textContent = `${evPrefix}SURVIVOR ABOARD -> FLY BACK TO ${m.toName} (+${Math.round(m.reward * rs.payoutMult)} ₵)${relicSuffix}`;
       }
     } else if (m.type === 'multi_pickup') {
       const done = (m.deliveredPadIds || []).length;
@@ -222,15 +289,32 @@ const engine = new GameEngine(renderer, audio, meta, {
   }
 });
 
-// --- ONSCREEN LEFT / RIGHT THRUSTER BUTTONS (Multi-touch independent!) ---
+// --- ONSCREEN LEFT / RIGHT THRUSTER BUTTONS (Multi-touch independent! Slide up to boost) ---
+const thrusterPointerStartY = new Map();
+const thrusterBoostPointers = new Set();
+
 function bindThrusterButton(btn, side) {
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.stopPropagation();
     btn.setPointerCapture?.(e.pointerId);
+    thrusterPointerStartY.set(e.pointerId, e.clientY);
     engine.pressThrusterButton(e.pointerId, side);
   });
+  btn.addEventListener('pointermove', (e) => {
+    const startY = thrusterPointerStartY.get(e.pointerId);
+    if (startY === undefined) return;
+    if (startY - e.clientY >= 22) {
+      thrusterBoostPointers.add(e.pointerId);
+    } else {
+      thrusterBoostPointers.delete(e.pointerId);
+    }
+    engine.setTouchBoost(thrusterBoostPointers.size > 0);
+  });
   const release = (e) => {
+    thrusterPointerStartY.delete(e.pointerId);
+    thrusterBoostPointers.delete(e.pointerId);
+    engine.setTouchBoost(thrusterBoostPointers.size > 0);
     engine.releaseThrusterButton(e.pointerId);
   };
   btn.addEventListener('pointerup', release);
@@ -339,10 +423,11 @@ canvas.addEventListener('wheel', (e) => {
 // Keyboard Controls for desktop / foldable keyboards
 window.addEventListener('keydown', (e) => {
   if (window.__vlCapturingControl) return;
-  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space'].includes(e.code)) {
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
     e.preventDefault();
   }
-  engine.handleKeyDown(e.code);
+  const code = e.key === '`' || e.key === '~' ? 'Backquote' : e.code;
+  engine.handleKeyDown(code);
 });
 window.addEventListener('keyup', (e) => {
   engine.handleKeyUp(e.code);
@@ -364,6 +449,24 @@ btnContracts.addEventListener('click', (e) => {
   engine.audio.playClick();
   engine.openBaseHangar();
 });
+for (const [btn, dir] of [
+  [btnWarpPrev, -1],
+  [btnWarpNext, 1],
+  [btnWarpPrevTouch, -1],
+  [btnWarpNextTouch, 1]
+]) {
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (btn.disabled) return;
+    engine.audio.playClick();
+    engine.teleportToPad(dir);
+  });
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+}
 winchBtns.forEach((b) => {
   b.addEventListener('pointerdown', (e) => e.stopPropagation());
   b.addEventListener('click', (e) => {

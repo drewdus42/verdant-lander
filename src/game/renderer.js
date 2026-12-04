@@ -579,6 +579,9 @@ export class PixelRenderer {
 
     // Infinite Shimmering Synthwave Ocean & Algorithmic Ponds (deep water base pass)
     this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, false);
+    if (state.castawayIsland) {
+      this.drawCastawayIsland(ctx, state.castawayIsland, time);
+    }
     if (world.oceanEasterEgg) {
       this.drawOceanEasterEgg(ctx, world, world.oceanEasterEgg, camX, camY, viewW, viewH, time);
     }
@@ -635,6 +638,9 @@ export class PixelRenderer {
         this.drawReentryEffect(ctx, lander, state.reentryIntensity, time);
       }
     }
+    if (state.launchedSatellite) {
+      this.drawLaunchedSatellite(ctx, state.launchedSatellite, time);
+    }
 
     // Translucent ocean & pond surface shimmer + neon wave crests over submerged lander!
     this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, true);
@@ -642,17 +648,18 @@ export class PixelRenderer {
 
     ctx.restore();
 
-    if (caveBlend > 0.1) {
+    const caveDarkActive = caveBlend > 0.1 && !state.debugNoCaveDarkness;
+    if (caveDarkActive) {
       this.drawCaveLighting(ctx, cssW, cssH, lander, camX, camY, worldToCss, caveBlend, runStats, world, time, state);
     }
 
     // Emissive world-space pass AFTER cave darkness: popups & glowing lasers!
     const hasBeams = (state.harvestBeams && state.harvestBeams.length > 0) || (state.defenseBeams && state.defenseBeams.length > 0);
-    if ((state.popups && state.popups.length > 0) || (caveBlend > 0.1 && hasBeams)) {
+    if ((state.popups && state.popups.length > 0) || (caveDarkActive && hasBeams)) {
       ctx.save();
       ctx.scale(worldToCss, worldToCss);
       ctx.translate(-camX, -camY);
-      if (caveBlend > 0.1) {
+      if (caveDarkActive) {
         if (state.harvestBeams?.length) this.drawHarvestBeams(ctx, state.harvestBeams, time);
         if (state.defenseBeams?.length) this.drawHarvestBeams(ctx, state.defenseBeams, time);
       }
@@ -1709,6 +1716,30 @@ export class PixelRenderer {
     ctx.restore();
   }
 
+  drawCastawayIsland(ctx, isl, time) {
+    ctx.save();
+    ctx.translate(isl.x, isl.y);
+    // Sandy island mound rising out of the ocean
+    const g = ctx.createLinearGradient(0, -2, 0, 14);
+    g.addColorStop(0, '#f5ba84');
+    g.addColorStop(0.55, '#cc7678');
+    g.addColorStop(1, '#58255c');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(-isl.halfW - 6, 14);
+    ctx.quadraticCurveTo(-isl.halfW, 0, -isl.halfW + 6, 0);
+    ctx.lineTo(isl.halfW - 6, 0);
+    ctx.quadraticCurveTo(isl.halfW, 0, isl.halfW + 6, 14);
+    ctx.closePath();
+    ctx.fill();
+    // Bright sand top rim
+    ctx.fillStyle = '#ffe1a8';
+    ctx.fillRect(-isl.halfW + 4, -0.5, (isl.halfW - 4) * 2, 1.8);
+    // Palm tree on left side of island
+    this.sprites.drawProp(ctx, { type: 'palm_left', x: -12, y: 0, scale: 0.95, flip: false }, time);
+    ctx.restore();
+  }
+
   drawOceanEasterEgg(ctx, world, egg, camX, camY, viewW, viewH, time) {
     let x = egg.x;
     if (egg.speed) {
@@ -2067,6 +2098,51 @@ export class PixelRenderer {
     ctx.restore();
   }
 
+  drawSatellitePayload(ctx, x, y, deployed = false) {
+    ctx.save();
+    ctx.translate(x, y);
+    // Solar wings (folded on top of lander, deployed once detached!)
+    const wingW = deployed ? 7.5 : 3.2;
+    ctx.fillStyle = '#1f4e8c';
+    ctx.strokeStyle = '#00f5ff';
+    ctx.lineWidth = 0.65;
+    ctx.fillRect(-3.4 - wingW, -1.6, wingW, 3.2);
+    ctx.strokeRect(-3.4 - wingW, -1.6, wingW, 3.2);
+    ctx.fillRect(3.4, -1.6, wingW, 3.2);
+    ctx.strokeRect(3.4, -1.6, wingW, 3.2);
+    // Gold foil payload bus
+    ctx.fillStyle = '#ffcf54';
+    ctx.strokeStyle = '#14082b';
+    ctx.lineWidth = 0.85;
+    ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
+    ctx.strokeRect(-3.2, -3.2, 6.4, 6.4);
+    // Top telemetry dish
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.arc(0, -4.0, 2.2, Math.PI, 0);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  drawLaunchedSatellite(ctx, sat, time) {
+    ctx.save();
+    ctx.translate(sat.x, sat.y);
+    ctx.rotate(sat.angle);
+    if (sat.success) {
+      // Glowing cyan orbital thruster plume
+      const flame = 6 + Math.sin(time * 40) * 2;
+      ctx.fillStyle = '#00f5ff';
+      ctx.beginPath();
+      ctx.moveTo(-1.8, 3.4);
+      ctx.lineTo(0, 3.4 + flame);
+      ctx.lineTo(1.8, 3.4);
+      ctx.closePath();
+      ctx.fill();
+    }
+    this.drawSatellitePayload(ctx, 0, 0, true);
+    ctx.restore();
+  }
+
   drawLander(ctx, lander, time, activeMission) {
     // Deployed Drogue Parachute Canopy above the lander
     if (lander.chuteOpen) {
@@ -2115,7 +2191,61 @@ export class PixelRenderer {
     }
 
     // Delivery package now hangs dynamically on a short rope (drawn in drawHangingCargo)
-    this.sprites.drawLander(ctx, lander.chassisId, lander.leftFlame, lander.rightFlame, time, null);
+    this.sprites.drawLander(ctx, lander.chassisId, lander.leftFlame, lander.rightFlame, time, null, Boolean(lander.boosting));
+
+    // Stowed Orbital Satellite mounted on TOP of the lander until detached!
+    if (activeMission && activeMission.type === 'satellite_launch' && !activeMission.launched) {
+      this.drawSatellitePayload(ctx, 0, -10.5, false);
+    }
+
+    // Twin Side-Mounted Solid Rocket Boosters during Satellite Launch stage 1
+    if (lander.boosterActive) {
+      ctx.save();
+      for (const sx of [-8.8, 8.8]) {
+        const dir = sx < 0 ? -1 : 1;
+        // Strut connecting SRB to lander hull
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(sx - dir * 1.4, -2);
+        ctx.lineTo(sx - dir * 4.2, -2);
+        ctx.moveTo(sx - dir * 1.4, 3);
+        ctx.lineTo(sx - dir * 4.2, 3);
+        ctx.stroke();
+
+        // SRB cylinder
+        ctx.fillStyle = '#e2e8f0';
+        ctx.strokeStyle = '#14082b';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.roundRect(sx - 1.8, -5.0, 3.6, 10.5, 0.8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Nosecone
+        ctx.fillStyle = '#cbd5e1';
+        ctx.beginPath();
+        ctx.moveTo(sx - 1.8, -5.0);
+        ctx.lineTo(sx, -8.2);
+        ctx.lineTo(sx + 1.8, -5.0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Orange hazard stripe & exhaust nozzle
+        ctx.fillStyle = '#ff6d2e';
+        ctx.fillRect(sx - 1.5, -1.2, 3.0, 1.5);
+        ctx.fillStyle = '#475569';
+        ctx.beginPath();
+        ctx.moveTo(sx - 1.3, 5.5);
+        ctx.lineTo(sx + 1.3, 5.5);
+        ctx.lineTo(sx + 1.9, 7.6);
+        ctx.lineTo(sx - 1.9, 7.6);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     // Crackling EMP electrical outage arcs when hit by an Electrical Storm lightning bolt
     if (lander.empTimer > 0) {
@@ -3125,6 +3255,28 @@ export class PixelRenderer {
           for (const o of liveOre) {
             waypoints.push({ pt: o, label: 'ORE', col: o.color || '#ff9d3b' });
           }
+        }
+      } else if (activeMission.type === 'pod_recovery' || activeMission.type === 'cast_away') {
+        if (!activeMission.pickedUp) {
+          const targetObj = (state.worldObjects || []).find((o) => !o.destroyed && o.missionId === activeMission.id);
+          if (targetObj) {
+            waypoints.push({ pt: targetObj, label: activeMission.type === 'cast_away' ? 'RESCUE' : 'SALVAGE', col: '#00f5ff' });
+          } else if (state.castawayIsland) {
+            waypoints.push({ pt: state.castawayIsland, label: 'ISLAND', col: '#00f5ff' });
+          }
+        } else {
+          waypoints.push({ pt: world.pads.find((p) => p.id === activeMission.toPadId) || world.pads[0], label: 'BASE', col: '#ffcf54' });
+        }
+      } else if (activeMission.type === 'meteor_intercept') {
+        const targetMeteor = (state.meteors || []).find((m) => m.isInterceptTarget);
+        if (targetMeteor) {
+          waypoints.push({ pt: targetMeteor, label: 'METEOR', col: '#ff3864' });
+        } else if ((activeMission.meteorsDestroyed || 0) + (activeMission.baseHits || 0) >= (activeMission.totalMeteors || 5)) {
+          waypoints.push({ pt: world.pads.find((p) => p.id === activeMission.toPadId) || world.pads[0], label: 'BASE', col: '#ffcf54' });
+        }
+      } else if (activeMission.type === 'satellite_launch') {
+        if (!activeMission.launched) {
+          waypoints.push({ pt: { x: lander.x, y: lander.y - 120 }, label: `CLIMB ${activeMission.goalAltM}M`, col: '#00f5ff' });
         }
       } else if (activeMission.type === 'multi_pickup') {
         if (!activeMission.pickedUp) {

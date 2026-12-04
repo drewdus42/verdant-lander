@@ -335,9 +335,9 @@ function buildBasePanel(panel, engine, toastFn) {
         const isActive = engine.activeMission && engine.activeMission.id === c.id;
         const zoneClass = c.zoneTag.includes('CAVE') || c.zoneTag.includes('INVASION') ? 'cave' : 'surface';
         const riskClass =
-          c.riskTag === 'HEAVY' || c.riskTag === '3 PICKUPS' || c.riskTag === 'MINING' ? 'heavy'
-          : c.riskTag === 'EXPLOSIVE' || c.riskTag === 'COMBAT' || c.riskTag === 'FRAGILE' || c.riskTag === 'GENTLE' ? 'fragile'
-          : c.riskTag === 'STUNTS' ? 'cave' : '';
+          c.riskTag === 'HEAVY' || c.riskTag === '3 PICKUPS' || c.riskTag === 'MINING' || c.riskTag === 'BOOSTER' ? 'heavy'
+          : c.riskTag === 'EXPLOSIVE' || c.riskTag === 'VOLATILE' || c.riskTag === 'THERMAL' || c.riskTag === 'INTERCEPT' || c.riskTag === 'COMBAT' || c.riskTag === 'FRAGILE' || c.riskTag === 'GENTLE' ? 'fragile'
+          : c.riskTag === 'STUNTS' || c.riskTag === 'RESCUE' ? 'cave' : '';
         const showDist = c.type !== 'invasion' && c.type !== 'multi_pickup' && c.type !== 'water_haul' && c.type !== 'ore_mine';
         const fromPad = showDist ? engine.world.pads.find((p) => p.id === c.fromPadId) : null;
         const toPad = showDist ? engine.world.pads.find((p) => p.id === c.toPadId) : null;
@@ -759,6 +759,9 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
       { action: 'steerLeft', label: 'STEER LEFT (RIGHT THRUSTER)' },
       { action: 'steerRight', label: 'STEER RIGHT (LEFT THRUSTER)' },
       { action: 'thrustBoth', label: 'BOTH THRUSTERS' },
+      { action: 'zoomIn', label: 'ZOOM IN' },
+      { action: 'zoomOut', label: 'ZOOM OUT' },
+      { action: 'boost', label: 'AFTERBURNER BOOST' },
       { action: 'winch', label: 'ATTACH / DETACH CARGO' },
       { action: 'chute', label: 'DEPLOY / REPACK CHUTE' },
       { action: 'recenter', label: 'RECENTER CAMERA' },
@@ -768,6 +771,7 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
     const padRows = [
       { action: 'thrustLeft', label: 'LEFT THRUSTER' },
       { action: 'thrustRight', label: 'RIGHT THRUSTER' },
+      { action: 'boost', label: 'AFTERBURNER BOOST' },
       { action: 'winch', label: 'ATTACH / DETACH CARGO' },
       { action: 'chute', label: 'DEPLOY / REPACK CHUTE' },
       { action: 'recenter', label: 'RECENTER CAMERA' },
@@ -1240,7 +1244,7 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
         <button class="px-btn px-btn-amber" id="dbg-yellow-rain">☔ TEST YELLOW RAIN</button>
       </div>
 
-      <div class="section-head"><span>RANDOM EVENTS &amp; QUICK ACTIONS</span><span>F9 / \`</span></div>
+      <div class="section-head"><span>RANDOM EVENTS &amp; QUICK ACTIONS</span><span></span></div>
       <div class="btn-row">
         <button class="px-btn px-btn-danger" id="dbg-storm">☄ METEOR STORM</button>
         <button class="px-btn px-btn-danger" id="dbg-pods">👾 ALIEN PODS</button>
@@ -1254,6 +1258,7 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
         <button class="px-btn px-btn-amber" id="dbg-next-sec-10">SECTOR +10 (${rs.sector + 10})</button>
         <button class="px-btn px-btn-secondary" id="dbg-draft">PERK DRAFT</button>
         <button class="px-btn px-btn-secondary" id="dbg-chute">🪂 GIVE PARACHUTE PERK</button>
+        <button class="px-btn px-btn-secondary" id="dbg-boost">🔥 GIVE BOOST PERK</button>
         <button class="px-btn px-btn-secondary" id="dbg-refresh-missions">REFRESH 3 MISSIONS</button>
         <button class="px-btn px-btn-amber" id="dbg-easter-egg">🥚 SPAWN EASTER EGG</button>
         <button class="px-btn px-btn-secondary" id="dbg-currency">+500 ₵ / +20 ◆</button>
@@ -1267,6 +1272,9 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
         </button>
         <button class="px-btn ${engine.debugInfiniteHealth ? '' : 'px-btn-secondary'}" id="dbg-inf-health">
           &#9670; INFINITE HEALTH: ${engine.debugInfiniteHealth ? 'ON' : 'OFF'}
+        </button>
+        <button class="px-btn ${engine.debugNoCaveDarkness ? '' : 'px-btn-secondary'}" id="dbg-no-darkness">
+          &#9670; CAVE DARKNESS: ${engine.debugNoCaveDarkness ? 'OFF' : 'ON'}
         </button>
       </div>
 
@@ -1353,10 +1361,18 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
     refresh();
   });
 
+  panel.querySelector('#dbg-boost')?.addEventListener('click', () => {
+    engine.debugGiveBoost();
+    toastFn?.('DEBUG: AFTERBURNER BOOST PERK GRANTED (HOLD SHIFT / A / SLIDE UP)', false);
+    refresh();
+  });
+
   panel.querySelector('#dbg-refresh-missions').addEventListener('click', () => {
     engine.debugRefreshMissions();
+    engine.resumeFromOverlay();
+    engine.baseTab = 'missions';
+    engine.openBaseHangar();
     toastFn?.('DEBUG: REFRESHED 3 AVAILABLE MISSIONS', false);
-    refresh();
   });
 
   panel.querySelector('#dbg-easter-egg')?.addEventListener('click', () => {
@@ -1381,6 +1397,13 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
   panel.querySelector('#dbg-inf-health').addEventListener('click', () => {
     const on = engine.toggleDebugInfiniteHealth();
     toastFn?.(on ? 'DEBUG: INFINITE HEALTH ON' : 'DEBUG: INFINITE HEALTH OFF', false);
+    refresh();
+  });
+
+  panel.querySelector('#dbg-no-darkness')?.addEventListener('click', () => {
+    engine.debugNoCaveDarkness = !engine.debugNoCaveDarkness;
+    engine.audio.playClick();
+    toastFn?.(engine.debugNoCaveDarkness ? 'DEBUG: CAVE DARKNESS OFF' : 'DEBUG: CAVE DARKNESS ON', false);
     refresh();
   });
 
