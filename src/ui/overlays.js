@@ -58,8 +58,27 @@ function formatPadButton(idx) {
   return PAD_BTN_LABELS[idx] || `BTN ${idx}`;
 }
 
+function isIosDevice() {
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+function isStandalonePwa() {
+  return Boolean(
+    window.navigator.standalone ||
+    window.matchMedia?.('(display-mode: standalone)').matches
+  );
+}
+
+function isFullscreenSupported() {
+  const el = document.documentElement;
+  return Boolean(el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen);
+}
+
 function isFullscreenActive() {
-  return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement || isStandalonePwa());
 }
 
 function requestAppFullscreen() {
@@ -993,13 +1012,28 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
     wireInvertToggle('#btn-inv-triggers', 'invertTriggers');
     wireInvertToggle('#btn-inv-pan', 'invertStickPan');
   } else {
+    const iosNonStandalone = isIosDevice() && !isStandalonePwa();
+    const fsSupported = !iosNonStandalone && isFullscreenSupported();
+    const fsDesc = iosNonStandalone
+      ? 'iOS Safari requires Share → Add to Home Screen for fullscreen.'
+      : isStandalonePwa()
+        ? 'Running in Home Screen standalone fullscreen mode.'
+        : 'Hides mobile browser address bar &amp; system UI for full play area.';
+    const fsLabel = isStandalonePwa()
+      ? 'ACTIVE'
+      : iosNonStandalone
+        ? 'HOME SCREEN'
+        : isFullscreenActive()
+          ? 'EXIT'
+          : '⛶ FULL';
+
     body.innerHTML = `
       <div class="toggle-row">
         <div>
           <strong>BROWSER FULLSCREEN</strong>
-          <div class="card-desc">Hides mobile browser address bar &amp; system UI for full play area.</div>
+          <div class="card-desc">${fsDesc}</div>
         </div>
-        <button class="px-btn px-btn-secondary" id="btn-toggle-fs">${isFullscreenActive() ? 'EXIT' : '⛶ FULL'}</button>
+        <button class="px-btn px-btn-secondary" id="btn-toggle-fs" ${!fsSupported || isStandalonePwa() ? 'disabled' : ''}>${fsLabel}</button>
       </div>
 
       <div class="toggle-row">
@@ -1011,7 +1045,8 @@ function buildPausePanel(panel, engine, meta, saveMetaFn) {
       </div>
     `;
 
-    body.querySelector('#btn-toggle-fs').addEventListener('click', () => {
+    body.querySelector('#btn-toggle-fs')?.addEventListener('click', () => {
+      if (!fsSupported || isStandalonePwa()) return;
       engine.audio.playClick();
       toggleAppFullscreen();
       setTimeout(() => {

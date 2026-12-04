@@ -89,8 +89,8 @@ export class GameEngine {
       onUpdate: (snap) => {
         this.issUrine = snap;
       },
-      onRecycleDrop: (prev, next) => {
-        this.triggerYellowRain(14, `ISS URINE RECYCLING (${prev.toFixed(1)}% → ${next.toFixed(1)}%) — YELLOW RAIN!`);
+      onRecycleDrop: () => {
+        // Automatic ISS yellow rain disabled for now
       }
     });
     this.issMonitor.start();
@@ -554,8 +554,13 @@ export class GameEngine {
     const candidates = [];
 
     for (let tx = minTx; tx <= maxTx; tx += 3) {
-      // Keep well clear of Base and all surface landing pads
-      const nearPad = pads.some((p) => !p.isCave && Math.abs(tx - Math.round(p.x / TILE_SIZE)) < 11);
+      // Keep well clear of Base and all surface landing pads & 1.5x domes
+      const nearPad = pads.some(
+        (p) =>
+          !p.isCave &&
+          tx >= (p.shelfLeft ?? p.tileX - 3) - 6 &&
+          tx <= (p.shelfRight ?? p.tileX + p.tileW + 2) + 6
+      );
       if (nearPad) continue;
       // Find actual top solid surface tile (clear of sinkholes & ponds)
       let ty = 10;
@@ -3373,13 +3378,20 @@ export class GameEngine {
       if (!active) continue;
 
       const ps = p.scale ?? 1;
-      if (p.type === 'tree_large' || p.type === 'tree_tall' || p.type === 'bush') {
+      const isTree =
+        p.type === 'tree_large' ||
+        p.type === 'tree_tall' ||
+        p.type === 'tree_pine' ||
+        p.type === 'tree_forked' ||
+        p.type === 'tree_blossom' ||
+        p.type === 'bush';
+      if (isTree) {
         const cx = p.x + 4;
-        const cy = p.y - (p.type === 'bush' ? 4 : 15) * ps;
+        const cy = p.y - (p.type === 'bush' ? 4 : p.type === 'tree_pine' ? 17 : 15) * ps;
         const hitR = (p.type === 'bush' ? 11 : 14) * ps;
         if (Math.hypot(l.x - cx, l.y - cy) < hitR) {
           p.rustleCd = 0.28;
-          this.spawnTreeLeaves(cx, cy, l.vx, l.vy, p.type === 'bush' ? 5 : 8);
+          this.spawnTreeLeaves(cx, cy, l.vx, l.vy, p.type === 'bush' ? 5 : 8, p.type === 'tree_blossom');
         }
       } else if (p.type === 'palm_left' || p.type === 'palm_right') {
         const dir = (p.type === 'palm_left' ? -1 : 1) * (p.flip ? -1 : 1);
@@ -3393,8 +3405,10 @@ export class GameEngine {
     }
   }
 
-  spawnTreeLeaves(cx, cy, lvx, lvy, count) {
-    const leafCols = ['#7dffdf', '#00e6b4', '#00cfa3', '#088770'];
+  spawnTreeLeaves(cx, cy, lvx, lvy, count, isBlossom = false) {
+    const leafCols = isBlossom
+      ? ['#ff6ec7', '#ff42b3', '#ffc2eb', '#d93898']
+      : ['#7dffdf', '#00e6b4', '#00cfa3', '#088770'];
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = 12 + Math.random() * 24;

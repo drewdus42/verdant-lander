@@ -557,7 +557,7 @@ export class PixelRenderer {
     const camX = camera.x - viewW / 2;
     const camY = camera.y - viewH / 2;
 
-    const surfaceLinePx = 46 * TILE_SIZE;
+    const surfaceLinePx = (world?.seaLevelPx || 52 * TILE_SIZE) + 4 * TILE_SIZE;
     const caveBlend = Math.max(0, Math.min(1, (camera.y - surfaceLinePx) / 150));
 
     ctx.save();
@@ -629,7 +629,7 @@ export class PixelRenderer {
     }
 
     if (!lander.crashed) {
-      this.drawHangingCargo(ctx, state);
+      this.drawHangingCargo(ctx, state, time);
       this.drawLander(ctx, lander, time, activeMission);
       if (state.reentryIntensity > 0.02) {
         this.drawReentryEffect(ctx, lander, state.reentryIntensity, time);
@@ -643,15 +643,22 @@ export class PixelRenderer {
     ctx.restore();
 
     if (caveBlend > 0.1) {
-      this.drawCaveLighting(ctx, cssW, cssH, lander, camX, camY, worldToCss, caveBlend, runStats, world, time);
+      this.drawCaveLighting(ctx, cssW, cssH, lander, camX, camY, worldToCss, caveBlend, runStats, world, time, state);
     }
 
-    // Emissive world-space floating popups rendered AFTER cave darkness so words always glow clearly!
-    if (state.popups && state.popups.length > 0) {
+    // Emissive world-space pass AFTER cave darkness: popups & glowing lasers!
+    const hasBeams = (state.harvestBeams && state.harvestBeams.length > 0) || (state.defenseBeams && state.defenseBeams.length > 0);
+    if ((state.popups && state.popups.length > 0) || (caveBlend > 0.1 && hasBeams)) {
       ctx.save();
       ctx.scale(worldToCss, worldToCss);
       ctx.translate(-camX, -camY);
-      this.drawPopups(ctx, state.popups);
+      if (caveBlend > 0.1) {
+        if (state.harvestBeams?.length) this.drawHarvestBeams(ctx, state.harvestBeams, time);
+        if (state.defenseBeams?.length) this.drawHarvestBeams(ctx, state.defenseBeams, time);
+      }
+      if (state.popups && state.popups.length > 0) {
+        this.drawPopups(ctx, state.popups);
+      }
       ctx.restore();
     }
 
@@ -1955,12 +1962,37 @@ export class PixelRenderer {
     }
   }
 
+  isCrateObject(obj) {
+    return Boolean(obj && !obj.destroyed && (obj.kind === 'relic_crate' || (obj.kind === 'mission_cargo' && !obj.isPassenger)));
+  }
+
+  drawCrateHalo(ctx, x, y, phase, col, time) {
+    const blink = Math.sin(time * 5.2 + phase) > 0;
+    const r = blink ? 11.5 : 5.5;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(x, y, 0.5, x, y, r);
+    g.addColorStop(0, blink ? col : 'rgba(0,0,0,0)');
+    g.addColorStop(0.55, blink ? `${col}66` : 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   drawWorldObjects(ctx, state, camX, camY, viewW, viewH, time) {
     const l = state.lander;
     const nearAttach = state.getNearbyAttachable ? state.getNearbyAttachable() : null;
     for (const obj of state.worldObjects) {
       if (obj.destroyed || obj.attached) continue;
       if (obj.x < camX - 30 || obj.x > camX + viewW + 30 || obj.y < camY - 30 || obj.y > camY + viewH + 30) continue;
+
+      if (this.isCrateObject(obj)) {
+        const col = obj.kind === 'relic_crate' ? '#ffcf54' : obj.explosive ? '#ff3864' : '#00f5ff';
+        this.drawCrateHalo(ctx, obj.x, obj.y, obj.x * 0.15, col, time);
+      }
 
       if (obj.kind === 'relic_crate') {
         this.drawMysteryCrate(ctx, obj, time);
@@ -1984,7 +2016,7 @@ export class PixelRenderer {
     }
   }
 
-  drawHangingCargo(ctx, state) {
+  drawHangingCargo(ctx, state, time = 0) {
     const cb = state.cargoBody;
     const att = state.attachedObj;
     if (!cb || !cb.active || !att || att.destroyed || att.isPassenger) return;
@@ -2027,6 +2059,10 @@ export class PixelRenderer {
     // Swinging delivery package suspended from the short rope!
     ctx.translate(cb.x, cb.y);
     ctx.rotate(cb.angle);
+    if (this.isCrateObject(att)) {
+      const col = att.kind === 'relic_crate' ? '#ffcf54' : att.explosive ? '#ff3864' : '#00f5ff';
+      this.drawCrateHalo(ctx, 0, 0, 0.7, col, time);
+    }
     this.sprites.drawCargo(ctx, 0, 0, style, att.oreColor, att.oreHiColor);
     ctx.restore();
   }
@@ -2635,7 +2671,7 @@ export class PixelRenderer {
     }
   }
 
-  drawCaveLighting(ctx, cssW, cssH, lander, camX, camY, worldToCss, caveBlend, runStats, world, time) {
+  drawCaveLighting(ctx, cssW, cssH, lander, camX, camY, worldToCss, caveBlend, runStats, world, time, state = null) {
     const lctx = this.lctx;
     const lw = this.lightCanvas.width;
     const lh = this.lightCanvas.height;
@@ -2810,6 +2846,53 @@ export class PixelRenderer {
         lctx.fillStyle = gp;
         lctx.beginPath();
         lctx.arc(gw.x, gw.y, gw.r, 0, Math.PI * 2);
+        lctx.fill();
+      }
+    }
+
+    // Crates: blinking emissive beacon light cutout in cave darkness
+    if (state) {
+      const punchCrateLight = (cx, cy, phase) => {
+        const blink = Math.sin(time * 5.2 + phase) > 0;
+        const r = blink ? 19 : 7.5;
+        const a = blink ? 0.92 : 0.35;
+        const g = lctx.createRadialGradient(cx, cy, 1, cx, cy, r);
+        g.addColorStop(0, `rgba(255,255,255,${a})`);
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        lctx.fillStyle = g;
+        lctx.beginPath();
+        lctx.arc(cx, cy, r, 0, Math.PI * 2);
+        lctx.fill();
+      };
+      for (const obj of state.worldObjects || []) {
+        if (obj.attached || !this.isCrateObject(obj)) continue;
+        if (obj.x < camX - 40 || obj.x > camX + visW + 40 || obj.y < camY - 40 || obj.y > camY + visH + 40) continue;
+        punchCrateLight(obj.x, obj.y, obj.x * 0.15);
+      }
+      if (state.cargoBody?.active && this.isCrateObject(state.attachedObj)) {
+        punchCrateLight(state.cargoBody.x, state.cargoBody.y, 0.7);
+      }
+
+      // Lasers (harvest, combat & point-defense): emit light along the beam & impact point!
+      const allBeams = [...(state.harvestBeams || []), ...(state.defenseBeams || [])];
+      for (const b of allBeams) {
+        const prog = Math.min(1, b.t / b.life);
+        const a = 0.85 * (1 - prog * 0.45);
+        lctx.strokeStyle = `rgba(255,255,255,${(a * 0.55).toFixed(3)})`;
+        lctx.lineWidth = 20;
+        lctx.lineCap = 'round';
+        lctx.beginPath();
+        lctx.moveTo(b.x0, b.y0);
+        lctx.lineTo(b.x1, b.y1);
+        lctx.stroke();
+
+        const ir = 26 + prog * 6;
+        const gi = lctx.createRadialGradient(b.x1, b.y1, 2, b.x1, b.y1, ir);
+        gi.addColorStop(0, `rgba(255,255,255,${a.toFixed(3)})`);
+        gi.addColorStop(1, 'rgba(255,255,255,0)');
+        lctx.fillStyle = gi;
+        lctx.beginPath();
+        lctx.arc(b.x1, b.y1, ir, 0, Math.PI * 2);
         lctx.fill();
       }
     }
