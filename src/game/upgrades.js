@@ -510,6 +510,9 @@ export function loadMetaSave() {
           touchControlsOverride: ['auto', 'show', 'hide'].includes(parsed.settings?.touchControlsOverride)
             ? parsed.settings.touchControlsOverride
             : 'auto',
+          cameraZoom: typeof parsed.settings?.cameraZoom === 'number'
+            ? Math.max(0.28, Math.min(1.85, parsed.settings.cameraZoom))
+            : 1.0,
           keyBinds: mergeKeyBinds(parsed.settings?.keyBinds),
           padBinds: mergePadBinds(parsed.settings?.padBinds)
         }
@@ -530,6 +533,7 @@ export function loadMetaSave() {
       invertTriggers: false,
       invertStickPan: false,
       touchControlsOverride: 'auto',
+      cameraZoom: 1.0,
       keyBinds: mergeKeyBinds(null),
       padBinds: mergePadBinds(null)
     }

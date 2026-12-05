@@ -98,7 +98,8 @@ export class GameEngine {
     });
     this.issMonitor.start();
 
-    this.camera = { x: 800, y: 260, zoom: 1.0, targetZoom: 1.0, freeLook: false };
+    const savedZoom = this.meta?.settings?.cameraZoom ?? 1.0;
+    this.camera = { x: 800, y: 260, zoom: savedZoom, targetZoom: savedZoom, freeLook: false };
     this.lander = this.makeFreshLander(800, 260);
     // Dynamic hanging cargo crate on a short tether rope
     this.cargoBody = { active: false, x: 800, y: 270, vx: 0, vy: 0, angle: 0, ax: 800, ay: 264 };
@@ -327,8 +328,9 @@ export class GameEngine {
 
     this.camera.x = snap.camera?.x ?? this.lander.x;
     this.camera.y = snap.camera?.y ?? this.lander.y;
-    this.camera.zoom = snap.camera?.zoom ?? 1.0;
-    this.camera.targetZoom = this.camera.zoom;
+    const savedZoom = this.meta?.settings?.cameraZoom ?? snap.camera?.zoom ?? 1.0;
+    this.camera.zoom = savedZoom;
+    this.camera.targetZoom = savedZoom;
     this.camera.freeLook = false;
     this.resetCargoBody();
 
@@ -433,7 +435,6 @@ export class GameEngine {
     this.camera.x = basePad.x;
     this.camera.y = basePad.y - 26;
     this.camera.freeLook = false;
-    this.camera.targetZoom = 1.0;
 
     this.mode = 'playing';
     this.audio.playUpgrade();
@@ -515,10 +516,11 @@ export class GameEngine {
       }
     }
     this.lander.landedPad = basePad;
+    const savedZoom = this.meta?.settings?.cameraZoom ?? this.camera.zoom ?? 1.0;
     this.camera.x = basePad.x;
     this.camera.y = basePad.y - 26;
-    this.camera.zoom = 1.0;
-    this.camera.targetZoom = 1.0;
+    this.camera.zoom = savedZoom;
+    this.camera.targetZoom = savedZoom;
     this.camera.freeLook = false;
   }
 
@@ -1509,13 +1511,25 @@ export class GameEngine {
 
     this.camera.targetZoom = nextZoom;
     this.camera.zoom = nextZoom;
+    this.persistCameraZoom(nextZoom);
     this.clampCamera();
     this.cb.onCameraStateChange?.(this);
+  }
+
+  persistCameraZoom(zoom) {
+    if (!this.meta?.settings) return;
+    this.meta.settings.cameraZoom = zoom;
+    if (this._zoomSaveTimer) clearTimeout(this._zoomSaveTimer);
+    this._zoomSaveTimer = setTimeout(() => {
+      this._zoomSaveTimer = null;
+      this.cb.onSaveMeta?.();
+    }, 180);
   }
 
   refocusCamera() {
     this.camera.freeLook = false;
     this.camera.targetZoom = 1.0;
+    this.persistCameraZoom(1.0);
     this.cb.onCameraStateChange?.(this);
   }
 
