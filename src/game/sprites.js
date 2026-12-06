@@ -1,6 +1,8 @@
 // High-DPI Synthwave 2D Vector Art Drawing Library for Verdant Lander
 // Chrome-and-neon spacecraft, bioluminescent synth-emerald flora, glowing magenta/cyan crystals, and retro-futuristic domes.
 
+import { getWorldTheme } from './worldThemes.js';
+
 export function buildSprites() {
   return {
     drawLander,
@@ -1123,7 +1125,9 @@ function drawCargo(ctx, x, y, style, customCol = null, customHi = null) {
   ctx.restore();
 }
 
-function drawProp(ctx, p, time) {
+function drawProp(ctx, p, time, theme = null) {
+  const activeTheme = theme || getWorldTheme('verdant');
+  const f = activeTheme.foliage;
   ctx.save();
   ctx.translate(p.x + 4, p.y);
   const scaleY = p.scale ?? 1;
@@ -1131,9 +1135,18 @@ function drawProp(ctx, p, time) {
   if (scaleX !== 1 || scaleY !== 1) ctx.scale(scaleX, scaleY);
   const sway = Math.sin(time * 1.8 + p.x * 0.05) * 0.7;
 
+  if (
+    (activeTheme.foliageStyle === 'alien_spore' && drawAlienSporeFoliage(ctx, p, time, sway, f)) ||
+    (activeTheme.foliageStyle === 'volcanic_magma' && drawVolcanicFoliage(ctx, p, time, sway)) ||
+    (activeTheme.foliageStyle === 'cryo_crystal' && drawCryoFoliage(ctx, p, time, sway)) ||
+    (activeTheme.foliageStyle === 'aether_monolith' && drawAetherFoliage(ctx, p, time, sway))
+  ) {
+    ctx.restore();
+    return;
+  }
+
   if (p.type === 'tree_large') {
-    // Deep cyber-violet trunk with magenta edge highlight
-    ctx.fillStyle = '#2d1147';
+    ctx.fillStyle = f.trunk;
     ctx.beginPath();
     ctx.moveTo(-2.6, 1);
     ctx.quadraticCurveTo(-1.4, -6, -1.6 + sway * 0.3, -13);
@@ -1142,7 +1155,6 @@ function drawProp(ctx, p, time) {
     ctx.closePath();
     ctx.fill();
 
-    // Bioluminescent synth-emerald & laser-cyan canopy!
     ctx.translate(sway, -15);
     const drawCanopy = (cx, cy, r, col) => {
       ctx.fillStyle = col;
@@ -1150,21 +1162,20 @@ function drawProp(ctx, p, time) {
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
     };
-    drawCanopy(-4.5, 1.5, 6.2, '#076b5a');
-    drawCanopy(4.8, 2.0, 5.8, '#055449');
-    drawCanopy(0, -1.5, 7.8, '#00a88f');
-    drawCanopy(-3.2, -2.6, 5.5, '#00e6b4');
-    drawCanopy(3.5, -1.2, 4.8, '#00c4a7');
-    drawCanopy(-1.6, -5.0, 4.0, '#7dffdf');
+    drawCanopy(-4.5, 1.5, 6.2, f.canopy[0]);
+    drawCanopy(4.8, 2.0, 5.8, f.canopy[1]);
+    drawCanopy(0, -1.5, 7.8, f.canopy[2]);
+    drawCanopy(-3.2, -2.6, 5.5, f.canopy[3]);
+    drawCanopy(3.5, -1.2, 4.8, f.canopy[4]);
+    drawCanopy(-1.6, -5.0, 4.0, f.canopy[5]);
   } else if (p.type === 'tree_pine') {
-    // Layered Synthwave Evergreen / Pine
-    ctx.fillStyle = '#2d1147';
+    ctx.fillStyle = f.trunk;
     ctx.fillRect(-1.5, -12, 3.0, 13);
     const tiers = [
-      [-9.5, -5.5, 0, -14.5, '#055449'],
-      [-7.8, -11.0, 0, -20.0, '#00a88f'],
-      [-6.0, -16.5, 0, -25.0, '#00e6b4'],
-      [-3.8, -21.5, 0, -28.5, '#7dffdf']
+      [-9.5, -5.5, 0, -14.5, f.pine[0]],
+      [-7.8, -11.0, 0, -20.0, f.pine[1]],
+      [-6.0, -16.5, 0, -25.0, f.pine[2]],
+      [-3.8, -21.5, 0, -28.5, f.pine[3]]
     ];
     for (const [lx, by, tx, ty, col] of tiers) {
       ctx.fillStyle = col;
@@ -1176,8 +1187,7 @@ function drawProp(ctx, p, time) {
       ctx.fill();
     }
   } else if (p.type === 'tree_forked') {
-    // Forked bonsai-style twin-canopy tree
-    ctx.strokeStyle = '#2d1147';
+    ctx.strokeStyle = f.trunk;
     ctx.lineWidth = 2.6;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1194,13 +1204,12 @@ function drawProp(ctx, p, time) {
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
     };
-    puff(-5.5 + sway * 0.6, -15.5, 4.8, '#076b5a');
-    puff(-6.2 + sway * 0.6, -16.8, 3.6, '#00e6b4');
-    puff(5.2 + sway * 0.6, -13.5, 4.0, '#055449');
-    puff(4.6 + sway * 0.6, -14.5, 2.9, '#7dffdf');
+    puff(-5.5 + sway * 0.6, -15.5, 4.8, f.canopy[0]);
+    puff(-6.2 + sway * 0.6, -16.8, 3.6, f.canopy[3]);
+    puff(5.2 + sway * 0.6, -13.5, 4.0, f.canopy[1]);
+    puff(4.6 + sway * 0.6, -14.5, 2.9, f.canopy[5]);
   } else if (p.type === 'tree_blossom') {
-    // Synthwave Cherry-Blossom tree with glowing pink/magenta canopy
-    ctx.fillStyle = '#2d1147';
+    ctx.fillStyle = f.trunk;
     ctx.beginPath();
     ctx.moveTo(-2.2, 1);
     ctx.quadraticCurveTo(-1.0, -6, -1.2 + sway * 0.3, -13);
@@ -1216,15 +1225,14 @@ function drawProp(ctx, p, time) {
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
     };
-    bPuff(-4.2, 1.2, 5.4, '#8f1d69');
-    bPuff(4.2, 1.5, 5.0, '#731454');
-    bPuff(0, -1.5, 6.8, '#d93898');
-    bPuff(-2.8, -2.8, 4.6, '#ff6ec7');
-    bPuff(2.6, -1.5, 4.0, '#ff42b3');
-    bPuff(-1.2, -4.8, 3.2, '#ffc2eb');
+    bPuff(-4.2, 1.2, 5.4, f.blossom[0]);
+    bPuff(4.2, 1.5, 5.0, f.blossom[1]);
+    bPuff(0, -1.5, 6.8, f.blossom[2]);
+    bPuff(-2.8, -2.8, 4.6, f.blossom[3]);
+    bPuff(2.6, -1.5, 4.0, f.blossom[4]);
+    bPuff(-1.2, -4.8, 3.2, f.blossom[5]);
   } else if (p.type === 'tree_tall') {
-    // Tall synthwave cypress with neon cyan/magenta gradient glow
-    ctx.fillStyle = '#2d1147';
+    ctx.fillStyle = f.trunk;
     ctx.beginPath();
     ctx.moveTo(-1.8, 1);
     ctx.lineTo(-1.0 + sway * 0.4, -14);
@@ -1235,9 +1243,9 @@ function drawProp(ctx, p, time) {
 
     ctx.translate(sway, -16);
     const g = ctx.createLinearGradient(-5, -8, 5, 6);
-    g.addColorStop(0, '#7dffdf');
-    g.addColorStop(0.5, '#00cfa5');
-    g.addColorStop(1, '#2a165e');
+    g.addColorStop(0, f.cypress[0]);
+    g.addColorStop(0.5, f.cypress[1]);
+    g.addColorStop(1, f.cypress[2]);
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.ellipse(0, 0, 5.6, 8.2, 0, 0, Math.PI * 2);
@@ -1253,16 +1261,14 @@ function drawProp(ctx, p, time) {
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
     };
-    // Rich darker synth-emerald background foliage matching the brighter foreground green
-    drawPuff(-4.2, -2.5, 4.0, '#076b5a');
-    drawPuff(4.2, -2.2, 3.8, '#06594c');
-    drawPuff(0, -4.4, 5.2, '#087d68');
-    // Foreground bright synth-emerald puffs + highlight
-    drawPuff(-1.8, -5.0, 3.5, '#00cfa3');
-    drawPuff(2.5, -4.2, 2.8, '#00b892');
-    drawPuff(-2.0, -6.2, 1.8, '#85ffe2');
+    drawPuff(-4.2, -2.5, 4.0, f.bush[0]);
+    drawPuff(4.2, -2.2, 3.8, f.bush[1]);
+    drawPuff(0, -4.4, 5.2, f.bush[2]);
+    drawPuff(-1.8, -5.0, 3.5, f.bush[3]);
+    drawPuff(2.5, -4.2, 2.8, f.bush[4]);
+    drawPuff(-2.0, -6.2, 1.8, f.bush[5]);
     if (p.berries) {
-      ctx.fillStyle = p.berries;
+      ctx.fillStyle = activeTheme.isAlien ? '#a3ff47' : p.berries;
       const berrySpots = [
         [-4.0, -2.8],
         [-1.6, -5.4],
@@ -1278,13 +1284,11 @@ function drawProp(ctx, p, time) {
       }
     }
   } else if (p.type === 'palm_left' || p.type === 'palm_right') {
-    // Iconic Synthwave Beach Palm Tree leaning gently toward the ocean!
     const dir = p.type === 'palm_left' ? -1 : 1;
     const topX = dir * 6.5 + sway * 1.3;
     const topY = -22;
 
-    // Curved tapered dark-violet ringed trunk
-    ctx.strokeStyle = '#331252';
+    ctx.strokeStyle = f.palmTrunk;
     ctx.lineWidth = 3.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1292,23 +1296,21 @@ function drawProp(ctx, p, time) {
     ctx.quadraticCurveTo(dir * 1.5, -11, topX, topY);
     ctx.stroke();
 
-    // Hot sunset rim highlight along trunk curve
-    ctx.strokeStyle = 'rgba(255, 70, 175, 0.55)';
+    ctx.strokeStyle = f.palmRim;
     ctx.lineWidth = 0.9;
     ctx.beginPath();
     ctx.moveTo(-dir * 1.1, 0.5);
     ctx.quadraticCurveTo(dir * 0.4, -11, topX - dir * 0.7, topY);
     ctx.stroke();
 
-    // Sweeping arched synth-emerald / cyan palm fronds
     ctx.translate(topX, topY);
     const frondDefs = [
-      [-11, 3, -6, -5, '#00e6b4'],
-      [11, 3, 6, -5, '#00c4a7'],
-      [-9, -5, -4, -8, '#7dffdf'],
-      [9, -5, 4, -8, '#00f5ff'],
-      [-6, 7, -5, 1, '#0b7d7d'],
-      [6, 7, 5, 1, '#0b7d7d']
+      [-11, 3, -6, -5, f.palmFronds[0]],
+      [11, 3, 6, -5, f.palmFronds[1]],
+      [-9, -5, -4, -8, f.palmFronds[2]],
+      [9, -5, 4, -8, f.palmFronds[3]],
+      [-6, 7, -5, 1, f.palmFronds[4]],
+      [6, 7, 5, 1, f.palmFronds[4]]
     ];
     for (const [fx, fy, cx, cy, col] of frondDefs) {
       ctx.fillStyle = col;
@@ -1319,8 +1321,7 @@ function drawProp(ctx, p, time) {
       ctx.closePath();
       ctx.fill();
     }
-    // Tiny glowing synth coconuts
-    ctx.fillStyle = '#ff42b3';
+    ctx.fillStyle = f.coconut;
     ctx.beginPath();
     ctx.arc(-1.2, 1.8, 1.2, 0, Math.PI * 2);
     ctx.arc(1.2, 2.0, 1.2, 0, Math.PI * 2);
@@ -1676,7 +1677,9 @@ function drawProp(ctx, p, time) {
       [4, -8, 1, -9],
       [0, -9.5, 0.5, -6]
     ];
-    ctx.strokeStyle = p.x % 16 === 0 ? '#ff42b3' : '#00f5ba';
+    ctx.strokeStyle = activeTheme.isAlien
+      ? (p.x % 16 === 0 ? '#a3ff47' : '#ff477e')
+      : (p.x % 16 === 0 ? '#ff42b3' : '#00f5ba');
     ctx.lineWidth = 1.3;
     ctx.lineCap = 'round';
     for (const [tx, ty, cx, cy] of fronds) {
@@ -1994,6 +1997,656 @@ function drawCollectibleCrystal(ctx, x, y, time, phase) {
   ctx.fill();
 
   ctx.restore();
+}
+
+function drawAlienSporeFoliage(ctx, p, time, sway, f) {
+  const pulse = 0.72 + Math.sin(time * 3.2 + p.x * 0.13) * 0.28;
+
+  if (p.type === 'tree_large') {
+    // Giant Bioluminescent Alien Spore-Cap Mushroom with ribbed stalk & glowing gill tendrils!
+    ctx.fillStyle = '#183842';
+    ctx.beginPath();
+    ctx.moveTo(-3.4, 1);
+    ctx.quadraticCurveTo(-2.0, -7, -2.2 + sway * 0.4, -14);
+    ctx.lineTo(2.2 + sway * 0.4, -14);
+    ctx.quadraticCurveTo(2.0, -7, 3.6, 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // Ribbed stalk glow rings
+    ctx.strokeStyle = 'rgba(163, 255, 71, 0.55)';
+    ctx.lineWidth = 0.85;
+    for (const ry of [-4.5, -8.5, -11.5]) {
+      ctx.beginPath();
+      ctx.moveTo(-2.1, ry);
+      ctx.lineTo(2.1, ry);
+      ctx.stroke();
+    }
+
+    ctx.translate(sway * 0.8, -14.5);
+    // Dangling luminous spore tendrils beneath cap
+    ctx.strokeStyle = `rgba(163, 255, 71, ${(0.55 * pulse).toFixed(2)})`;
+    ctx.lineWidth = 0.75;
+    for (const tx of [-7.5, -4.0, 4.0, 7.5]) {
+      const tw = Math.sin(time * 2.6 + tx) * 1.1;
+      ctx.beginPath();
+      ctx.moveTo(tx, 0.8);
+      ctx.quadraticCurveTo(tx + tw, 4.5, tx + tw * 0.6, 7.2);
+      ctx.stroke();
+      ctx.fillStyle = '#a3ff47';
+      ctx.beginPath();
+      ctx.arc(tx + tw * 0.6, 7.4, 0.75, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Glowing gill underside
+    ctx.fillStyle = '#3b0764';
+    ctx.beginPath();
+    ctx.ellipse(0, 0.4, 10.6, 2.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#a3ff47';
+    ctx.beginPath();
+    ctx.ellipse(0, 0.2, 8.2, 1.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Wide domed alien crimson-magenta spotted cap
+    const capGrad = ctx.createLinearGradient(0, -10.5, 0, 1.5);
+    capGrad.addColorStop(0, '#ffd166');
+    capGrad.addColorStop(0.35, '#ff3b6b');
+    capGrad.addColorStop(0.85, '#9e1946');
+    capGrad.addColorStop(1, '#520c28');
+    ctx.fillStyle = capGrad;
+    ctx.beginPath();
+    ctx.moveTo(-11.4, 0.2);
+    ctx.quadraticCurveTo(-10.2, -10.5, 0, -11.2);
+    ctx.quadraticCurveTo(10.2, -10.5, 11.4, 0.2);
+    ctx.quadraticCurveTo(0, -1.6, -11.4, 0.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bioluminescent cap spots
+    ctx.fillStyle = `rgba(255, 240, 150, ${(0.85 * pulse).toFixed(2)})`;
+    for (const [sx, sy, sr] of [[-5.6, -3.8, 1.4], [-1.8, -7.2, 1.7], [3.6, -6.2, 1.5], [6.8, -2.8, 1.1], [0.8, -3.2, 1.2]]) {
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return true;
+  }
+
+  if (p.type === 'tree_pine') {
+    // Segmented Alien Pagoda-Coral Spire with floating energy nodes & glowing antenna tip!
+    ctx.strokeStyle = '#14333d';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.lineTo(sway * 0.6, -26);
+    ctx.stroke();
+
+    const discs = [
+      [-6.2, 9.2, 2.6, '#520c28', '#ff477e'],
+      [-11.8, 7.6, 2.3, '#6e1238', '#ff6b4a'],
+      [-17.2, 5.8, 2.0, '#9e1946', '#ffd166'],
+      [-22.2, 4.0, 1.7, '#c81e56', '#a3ff47']
+    ];
+    for (const [dy, rx, ry, baseCol, rimCol] of discs) {
+      const dx = sway * (-dy / 30);
+      ctx.fillStyle = baseCol;
+      ctx.beginPath();
+      ctx.ellipse(dx, dy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = rimCol;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.ellipse(dx, dy - 0.5, rx * 0.88, ry * 0.55, 0, Math.PI, Math.PI * 2);
+      ctx.stroke();
+      // Glowing node between segments
+      ctx.fillStyle = '#a3ff47';
+      ctx.beginPath();
+      ctx.arc(dx, dy - ry - 1.2, 0.95, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Glowing antenna crown orb
+    ctx.fillStyle = `rgba(163, 255, 71, ${pulse.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(sway * 0.8, -28.0, 2.0, 0, Math.PI * 2);
+    ctx.fill();
+    return true;
+  }
+
+  if (p.type === 'tree_forked') {
+    // Twin-Headed Alien Bioluminescent Lantern-Bulb Stalks!
+    ctx.strokeStyle = '#183842';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.quadraticCurveTo(-1.0, -7, -6.2 + sway * 0.6, -15.5);
+    ctx.moveTo(0, -5);
+    ctx.quadraticCurveTo(2.8, -9, 6.0 + sway * 0.6, -13.0);
+    ctx.stroke();
+
+    const drawPod = (px, py, r) => {
+      // Outer crimson-violet translucent sac
+      ctx.fillStyle = '#9e1946';
+      ctx.beginPath();
+      ctx.ellipse(px, py, r * 0.85, r * 1.15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ff6b9d';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      // Inner glowing acid-lime nucleus
+      ctx.fillStyle = `rgba(163, 255, 71, ${(0.85 * pulse).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(px, py + 0.4, r * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(px - r * 0.18, py - r * 0.25, r * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    drawPod(-6.2 + sway * 0.6, -16.8, 4.2);
+    drawPod(6.0 + sway * 0.6, -14.2, 3.6);
+    return true;
+  }
+
+  if (p.type === 'tree_blossom') {
+    // Alien Jelly-Umbrella Tree with glowing violet dome & swaying neon hanging filaments!
+    ctx.strokeStyle = '#1b3545';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.quadraticCurveTo(2.2, -7, sway * 0.5, -15.5);
+    ctx.stroke();
+
+    ctx.translate(sway * 0.8, -16);
+    // Hanging bioluminescent filaments
+    for (const fx of [-6.4, -3.2, 0, 3.2, 6.4]) {
+      const fSway = Math.sin(time * 2.4 + fx * 0.9) * 1.3;
+      ctx.strokeStyle = fx === 0 ? '#00f5ff' : '#f0abfc';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(fx, 1.0);
+      ctx.quadraticCurveTo(fx + fSway, 5.5, fx + fSway * 0.7, 9.6);
+      ctx.stroke();
+      ctx.fillStyle = '#a3ff47';
+      ctx.beginPath();
+      ctx.arc(fx + fSway * 0.7, 9.8, 0.85, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Translucent violet-magenta jelly umbrella
+    const jg = ctx.createRadialGradient(-2, -4, 1, 0, -1, 9.5);
+    jg.addColorStop(0, '#f5d0fe');
+    jg.addColorStop(0.45, '#c026d3');
+    jg.addColorStop(1, '#4c1d95');
+    ctx.fillStyle = jg;
+    ctx.beginPath();
+    ctx.moveTo(-8.8, 1.4);
+    ctx.quadraticCurveTo(-7.8, -8.5, 0, -9.2);
+    ctx.quadraticCurveTo(7.8, -8.5, 8.8, 1.4);
+    ctx.quadraticCurveTo(0, -1.2, -8.8, 1.4);
+    ctx.closePath();
+    ctx.fill();
+    return true;
+  }
+
+  if (p.type === 'tree_tall') {
+    // Tall Alien Pitcher / Plasma-Reed Spire with glowing horizontal ribs & golden nectar crown!
+    ctx.fillStyle = '#163540';
+    ctx.beginPath();
+    ctx.moveTo(-2.6, 1);
+    ctx.quadraticCurveTo(-4.8, -9, -2.4 + sway * 0.5, -21);
+    ctx.lineTo(2.4 + sway * 0.5, -21);
+    ctx.quadraticCurveTo(4.8, -9, 2.6, 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing horizontal crimson-coral ribs
+    ctx.strokeStyle = '#ff477e';
+    ctx.lineWidth = 1.1;
+    for (const ry of [-5, -9, -13, -17]) {
+      const rw = ry === -9 || ry === -13 ? 3.5 : 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-rw + sway * (-ry / 36), ry);
+      ctx.lineTo(rw + sway * (-ry / 36), ry);
+      ctx.stroke();
+    }
+
+    // Flared glowing nectar chalice at top
+    const tx = sway * 0.6;
+    ctx.fillStyle = '#ff3b6b';
+    ctx.beginPath();
+    ctx.moveTo(tx - 2.4, -20.5);
+    ctx.lineTo(tx - 4.8, -24.5);
+    ctx.lineTo(tx + 4.8, -24.5);
+    ctx.lineTo(tx + 2.4, -20.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = `rgba(255, 220, 90, ${pulse.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.ellipse(tx, -24.5, 4.2, 1.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    return true;
+  }
+
+  if (p.type === 'bush') {
+    // Alien Spore-Anemone Mound with waving acid-lime cilia antennae!
+    ctx.strokeStyle = '#a3ff47';
+    ctx.lineWidth = 0.8;
+    for (const ax of [-5.2, -2.4, 0.2, 2.8, 5.2]) {
+      const aw = Math.sin(time * 3.0 + ax) * 0.9;
+      ctx.beginPath();
+      ctx.moveTo(ax, -2.2);
+      ctx.quadraticCurveTo(ax + aw, -6.4, ax + aw * 1.2, -8.4);
+      ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(ax + aw * 1.2, -8.6, 0.75, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Plump crimson-violet alien spore sacs
+    for (const [cx, cy, rx, ry, col] of [
+      [-4.2, -2.4, 3.6, 2.8, '#520c28'],
+      [4.0, -2.2, 3.5, 2.6, '#6e1238'],
+      [0, -3.4, 4.6, 3.4, '#c81e56'],
+      [-1.4, -4.4, 2.2, 1.6, '#ff6b9d']
+    ]) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return true;
+  }
+
+  if (p.type === 'palm_left' || p.type === 'palm_right') {
+    // Alien Tendril-Crown Beach Stalk with curling bioluminescent tentacles & glowing spore bulbs!
+    const dir = p.type === 'palm_left' ? -1 : 1;
+    const topX = dir * 6.5 + sway * 1.3;
+    const topY = -22;
+
+    ctx.strokeStyle = '#183842';
+    ctx.lineWidth = 3.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 1.5);
+    ctx.quadraticCurveTo(dir * 2.0, -11, topX, topY);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(163, 255, 71, 0.65)';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(-dir * 1.0, 0.5);
+    ctx.quadraticCurveTo(dir * 0.8, -11, topX - dir * 0.6, topY);
+    ctx.stroke();
+
+    ctx.translate(topX, topY);
+    const tentacles = [
+      [-10, 4, -7, -6, '#ff477e'],
+      [10, 4, 7, -6, '#c026d3'],
+      [-8, -7, -3, -10, '#ffd166'],
+      [8, -7, 3, -10, '#ff6b4a'],
+      [-5, 8, -5, 2, '#9e1946'],
+      [5, 8, 5, 2, '#9e1946']
+    ];
+    for (const [fx, fy, cx, cy, col] of tentacles) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(cx, cy, fx + sway * 0.7, fy);
+      ctx.stroke();
+      ctx.fillStyle = '#a3ff47';
+      ctx.beginPath();
+      ctx.arc(fx + sway * 0.7, fy, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#c026d3';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    return true;
+  }
+
+  if (p.type === 'fern') {
+    // Glowing Alien Curling Tentacle-Sprouts with luminous orb tips!
+    const tendrils = [
+      [-5.5, -5.5, -2.5, -7.5],
+      [5.5, -5.5, 2.5, -7.5],
+      [-3.2, -9.2, -0.5, -10.0],
+      [3.2, -9.2, 0.5, -10.0]
+    ];
+    ctx.strokeStyle = p.x % 16 === 0 ? '#c026d3' : '#ff477e';
+    ctx.lineWidth = 1.25;
+    ctx.lineCap = 'round';
+    for (const [tx, ty, cx, cy] of tendrils) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(cx + sway * 0.4, cy, tx + sway * 0.6, ty);
+      ctx.stroke();
+      ctx.fillStyle = '#a3ff47';
+      ctx.beginPath();
+      ctx.arc(tx + sway * 0.6, ty, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return true;
+  }
+
+  return false;
+}
+
+function drawVolcanicFoliage(ctx, p, time, sway) {
+  const glow = 0.72 + Math.sin(time * 4.2 + p.x * 0.17) * 0.28;
+  if (p.type === 'tree_large' || p.type === 'tree_blossom') {
+    // Charred twisted obsidian tree with glowing ember-crystal canopy
+    ctx.strokeStyle = '#1f1014';
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.quadraticCurveTo(-2.5, -7, -1.5 + sway * 0.4, -14);
+    ctx.moveTo(-0.5, -8);
+    ctx.lineTo(-6.5, -13);
+    ctx.moveTo(0.5, -9);
+    ctx.lineTo(6.0, -14);
+    ctx.stroke();
+
+    // Glowing magma crystal clusters on branches
+    for (const [cx, cy, r, col] of [
+      [-6.2, -14.2, 3.8, '#dc2626'],
+      [5.8, -15.0, 3.6, '#ea580c'],
+      [-1.0, -16.2, 4.8, '#f97316'],
+      [-1.5, -17.4, 2.4, `rgba(254, 240, 138, ${glow.toFixed(2)})`]
+    ]) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - r);
+      ctx.lineTo(cx + r * 0.85, cy);
+      ctx.lineTo(cx, cy + r * 0.65);
+      ctx.lineTo(cx - r * 0.85, cy);
+      ctx.closePath();
+      ctx.fill();
+    }
+    return true;
+  }
+  if (p.type === 'tree_pine' || p.type === 'tree_tall') {
+    // Jagged basalt magma spire with glowing lava fissures
+    ctx.fillStyle = '#1f1014';
+    ctx.strokeStyle = '#ea580c';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(-5.8, 1);
+    ctx.lineTo(-3.6, -12);
+    ctx.lineTo(0, -25);
+    ctx.lineTo(3.8, -11);
+    ctx.lineTo(5.8, 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(254, 240, 138, ${glow.toFixed(2)})`;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-1.2, -9);
+    ctx.lineTo(1.0, -16);
+    ctx.lineTo(0, -22);
+    ctx.stroke();
+    return true;
+  }
+  if (p.type === 'tree_forked') {
+    // Twin smoking hydrothermal magma chimneys
+    for (const [cx, h] of [[-3.5, 16], [3.5, 13]]) {
+      ctx.fillStyle = '#291418';
+      ctx.beginPath();
+      ctx.moveTo(cx - 2.6, 1);
+      ctx.lineTo(cx - 1.5, -h);
+      ctx.lineTo(cx + 1.5, -h);
+      ctx.lineTo(cx + 2.6, 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = `rgba(251, 146, 60, ${glow.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, -h, 1.8, 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return true;
+  }
+  if (p.type === 'bush' || p.type === 'fern') {
+    // Glowing ember crystal cluster
+    const shards = [
+      [-4.2, 0, -5.8, -5.8, -1.6, -4.8, '#b91c1c'],
+      [0.4, 0, -1.2, -8.2, 2.2, -7.2, '#f97316'],
+      [3.8, 0, 5.4, -5.2, 1.8, -4.2, '#fde047']
+    ];
+    for (const [x0, y0, x1, y1, x2, y2, col] of shards) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x0 + 1.2, y0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    return true;
+  }
+  if (p.type === 'palm_left' || p.type === 'palm_right') {
+    // Curved volcanic ash-plume vent stalk
+    const dir = p.type === 'palm_left' ? -1 : 1;
+    const topX = dir * 6.0 + sway;
+    ctx.strokeStyle = '#291418';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.quadraticCurveTo(dir * 1.5, -10, topX, -20);
+    ctx.stroke();
+    ctx.fillStyle = `rgba(249, 115, 22, ${glow.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(topX, -20.5, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(topX, -20.5, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    return true;
+  }
+  return false;
+}
+
+function drawCryoFoliage(ctx, p, time, sway) {
+  const glint = 0.72 + Math.sin(time * 3.4 + p.x * 0.11) * 0.28;
+  if (p.type === 'tree_large' || p.type === 'tree_pine') {
+    // Translucent jagged ice-crystal spire cluster
+    const prisms = [
+      [-6.5, 1, -8.5, -12, -3.2, -16, -1.5, 1, '#0284c7'],
+      [1.2, 1, 3.2, -18, 7.2, -13, 5.8, 1, '#0ea5e9'],
+      [-2.8, 1, 0, -26, 3.2, -18, 2.2, 1, '#7dd3fc']
+    ];
+    for (const [x0, y0, x1, y1, x2, y2, x3, y3, col] of prisms) {
+      ctx.fillStyle = col;
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x3, y3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    return true;
+  }
+  if (p.type === 'tree_forked' || p.type === 'tree_blossom') {
+    // Crystalline snowflake-starburst ice tree
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.lineTo(sway * 0.4, -15);
+    ctx.stroke();
+    ctx.translate(sway * 0.5, -16);
+    ctx.strokeStyle = `rgba(224, 242, 254, ${glint.toFixed(2)})`;
+    ctx.lineWidth = 1.25;
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * 7.8, Math.sin(a) * 7.8);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    return true;
+  }
+  if (p.type === 'tree_tall') {
+    // Tall frosted diamond obelisk
+    ctx.fillStyle = '#38bdf8';
+    ctx.strokeStyle = '#f0f9ff';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(0, -25);
+    ctx.lineTo(4.2, -12);
+    ctx.lineTo(2.4, 1);
+    ctx.lineTo(-2.4, 1);
+    ctx.lineTo(-4.2, -12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    return true;
+  }
+  if (p.type === 'bush' || p.type === 'fern') {
+    // Frosted starburst ice-shard mound
+    ctx.strokeStyle = '#bae6fd';
+    ctx.lineWidth = 1.2;
+    for (const [tx, ty] of [[-5.5, -4.5], [-2.5, -8.0], [0, -9.2], [2.5, -8.0], [5.5, -4.5]]) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(0, -2.0, 2.8, Math.PI, 0);
+    ctx.fill();
+    return true;
+  }
+  if (p.type === 'palm_left' || p.type === 'palm_right') {
+    // Curved glacial icicle arch
+    const dir = p.type === 'palm_left' ? -1 : 1;
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.quadraticCurveTo(dir * 2.5, -14, dir * 10, -18);
+    ctx.stroke();
+    ctx.fillStyle = '#e0f2fe';
+    for (const [ix, iy] of [[dir * 4, -13], [dir * 7, -16], [dir * 10, -18]]) {
+      ctx.beginPath();
+      ctx.moveTo(ix - 1.2, iy);
+      ctx.lineTo(ix, iy + 5.5);
+      ctx.lineTo(ix + 1.2, iy);
+      ctx.closePath();
+      ctx.fill();
+    }
+    return true;
+  }
+  return false;
+}
+
+function drawAetherFoliage(ctx, p, time, sway) {
+  const bob = Math.sin(time * 2.4 + p.x * 0.09) * 1.4;
+  if (p.type === 'tree_large' || p.type === 'tree_pine' || p.type === 'tree_tall') {
+    // Golden sandstone monolith pillar with floating cyan diamond capstone!
+    ctx.fillStyle = '#92400e';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(-4.2, 1);
+    ctx.lineTo(-2.6, -15);
+    ctx.lineTo(2.6, -15);
+    ctx.lineTo(4.2, 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Hovering diamond crystal above pillar
+    ctx.fillStyle = '#2dd4bf';
+    ctx.strokeStyle = '#fef9c3';
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(0, -26 + bob);
+    ctx.lineTo(4.2, -20.5 + bob);
+    ctx.lineTo(0, -16.5 + bob);
+    ctx.lineTo(-4.2, -20.5 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    return true;
+  }
+  if (p.type === 'tree_forked' || p.type === 'tree_blossom') {
+    // Brass-stemmed glowing golden sun-lotus with orbiting ring
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.lineTo(sway * 0.4, -14);
+    ctx.stroke();
+    ctx.translate(sway * 0.5, -16);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 8.2, 2.8, Math.sin(time) * 0.25, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#2dd4bf';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fef9c3';
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    return true;
+  }
+  if (p.type === 'bush' || p.type === 'fern') {
+    // Floating mini golden pyramid + cyan halo
+    ctx.fillStyle = '#d97706';
+    ctx.strokeStyle = '#fef3c7';
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(0, -9.5 + bob * 0.5);
+    ctx.lineTo(4.8, -1.5 + bob * 0.5);
+    ctx.lineTo(-4.8, -1.5 + bob * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    return true;
+  }
+  if (p.type === 'palm_left' || p.type === 'palm_right') {
+    // Curved gilded sun-staff with glowing turquoise orb
+    const dir = p.type === 'palm_left' ? -1 : 1;
+    const tx = dir * 6.5;
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.quadraticCurveTo(dir * 1.5, -11, tx, -20);
+    ctx.stroke();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(tx, -21, 4.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#2dd4bf';
+    ctx.beginPath();
+    ctx.arc(tx, -21, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    return true;
+  }
+  return false;
 }
 
 function roundRect(ctx, x, y, w, h, r) {

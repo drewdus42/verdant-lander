@@ -2,6 +2,7 @@
 
 import { TILE, PALETTE } from './palette.js';
 import { generateSector, spawnEasterEggOnWorld, TILE_SIZE } from './worldGen.js';
+import { WORLD_THEMES, getWorldTheme, getNextWorldThemeId, pickRandomAlternateWorldThemeId } from './worldThemes.js';
 import { generateSectorContracts } from './missions.js';
 import { IssUrineMonitor } from './issTelemetry.js';
 import {
@@ -46,6 +47,7 @@ export class GameEngine {
     this.keys = new Set();
 
     this.particles = [];
+    this.atomicBlasts = [];
     this.popups = [];
     this.meteors = [];
     this.meteorStorm = { phase: 'idle', timer: 48, spawnAcc: 0, dir: 1 };
@@ -62,6 +64,7 @@ export class GameEngine {
     this.debugInfiniteHealth = false;
     this.debugNoCaveDarkness = false;
     this.godModeNotifyAt = -10;
+    this.worldThemeId = meta?.settings?.worldThemeId || WORLD_THEMES[0].id;
 
     // Landing-beam crystal harvesting, combat laser & point-defense meteor laser
     this.harvestBeams = [];
@@ -241,7 +244,7 @@ export class GameEngine {
 
     // Deterministically regenerate the EXACT same sector from saved worldSeed!
     this.world = generateSector(this.runStats.sector, snap.worldSeed);
-    this.renderer.bakeWorldTerrain(this.world);
+    this.renderer.bakeWorldTerrain(this.world, this.worldThemeId);
 
     const collectedSet = new Set(snap.collectedCrystalIds || []);
     for (const c of this.world.collectibles) {
@@ -363,9 +366,9 @@ export class GameEngine {
     this.mode = 'playing';
     this.clearInputs();
     this.resetCargoBody();
-    this.saveRunAutoSave();
+    this.baseTab = 'missions';
     this.cb.onHudUpdate(this);
-    this.cb.onOverlayChange(null);
+    this.openBaseHangar();
   }
 
   // Purchase or swap Lander Chassis at Base using Crystals!
@@ -468,7 +471,7 @@ export class GameEngine {
     this.runStats.sectorQuota = 3;
 
     this.world = generateSector(sectorNum);
-    this.renderer.bakeWorldTerrain(this.world);
+    this.renderer.bakeWorldTerrain(this.world, this.worldThemeId);
     this.contracts = generateSectorContracts(this.world, sectorNum);
     this.activeMission = null;
     this.worldObjects = [];
@@ -493,6 +496,7 @@ export class GameEngine {
       this.spawnMysteryCrate();
     }
     this.particles = [];
+    this.atomicBlasts = [];
     this.popups = [];
     this.meteors = [];
     this.meteorStorm = {
@@ -874,9 +878,11 @@ export class GameEngine {
         ? 'THRILL-SEEKER ABOARD!'
         : m.type === 'colonist'
           ? 'COLONIST ABOARD!'
-          : m.explosive
-            ? 'DYNAMITE ATTACHED!'
-            : 'CARGO ATTACHED!';
+          : m.cargoStyle === 'crashed_warhead'
+            ? 'WARHEAD ATTACHED!'
+            : m.explosive
+              ? 'DYNAMITE ATTACHED!'
+              : 'CARGO ATTACHED!';
       this.addPopup(l.x, l.y - 18, label, m.explosive ? '#ff59a3' : '#6ef3ff');
       this.cb.onToast(`${label} DELIVER TO ${m.toName}`, false);
     } else if (near.kind === 'relic_crate') {
@@ -1403,6 +1409,17 @@ export class GameEngine {
       if (this.runStats.crystals < costCrystals) return false;
       this.runStats.crystals -= costCrystals;
     }
+    // Backfill any missing salvage variants (e.g. crashed_warhead) into existing autosaved sectors
+    if (this.world && !this.contracts.some((c) => c.cargoStyle === 'crashed_warhead')) {
+      const freshBatch = generateSectorContracts(this.world, this.runStats.sector);
+      const stamp = Date.now() % 100000;
+      for (const fc of freshBatch) {
+        if (fc.type === 'pod_recovery' && !this.contracts.some((c) => c.cargoStyle === fc.cargoStyle)) {
+          fc.id = `${fc.id}_bf${stamp}`;
+          this.contracts.push(fc);
+        }
+      }
+    }
     const prevIds = new Set(this.offeredContractIds || []);
     const open = this.contracts.filter((c) => this.isContractEligible(c));
     // Prefer fresh contracts not currently offered when possible
@@ -1728,6 +1745,7 @@ export class GameEngine {
 
     if (this.mode !== 'playing') {
       this.updateParticles(dt);
+      this.updateAtomicBlasts(dt);
       return;
     }
 
@@ -1755,6 +1773,7 @@ export class GameEngine {
     this.updateCrystalHarvest(dt);
     this.updateYellowRain(dt);
     this.updateParticles(dt);
+    this.updateAtomicBlasts(dt);
     this.updatePopups(dt);
 
     // Smooth keyboard zoom (Up/Down arrows by default)
@@ -2130,6 +2149,16 @@ export class GameEngine {
     if (!submerged && l.y < 48 * TILE_SIZE && l.y > -260) {
       const atmoFactor = l.y >= 40 ? 1 : Math.max(0, (l.y + 260) / 300);
       l.vx += (this.world.surfaceWind / totalMass) * 0.42 * atmoFactor * dt;
+
+      // Dust Storm gale pushes the lander left or right when flying outside the caves!
+      if (this.activeEvent?.type === 'dust_storm' && (this.activeEvent.intensity || 0) > 0.02) {
+        const ltx = Math.max(0, Math.min(this.world.cols - 1, Math.floor(l.x / TILE_SIZE)));
+        const surfPx = (this.world.surfaceY?.[ltx] ?? 48) * TILE_SIZE;
+        if (l.y <= surfPx + 8) {
+          const dustPush = this.activeEvent.dir * 42 * this.activeEvent.intensity;
+          l.vx += (dustPush / totalMass) * atmoFactor * dt;
+        }
+      }
     }
 
     // Fluid drag: mild atmospheric drag in air, heavy viscous friction underwater (Spectral has no water drag!), strong drag when parachute open!
@@ -2694,20 +2723,42 @@ export class GameEngine {
     this.cb.onHudUpdate(this);
   }
 
+  isCarryingWarhead() {
+    if (this.attachedObj && !this.attachedObj.destroyed && this.attachedObj.cargoStyle === 'crashed_warhead') {
+      return true;
+    }
+    return Boolean(
+      this.activeMission &&
+      this.activeMission.cargoStyle === 'crashed_warhead' &&
+      this.activeMission.pickedUp
+    );
+  }
+
   detonateDynamite() {
     const l = this.lander;
     if (l.crashed || this.runStats.chassis.stats.phaseGhost) return;
+    const isWarhead = this.isCarryingWarhead();
     if (this.debugInfiniteHealth) {
-      this.addPopup(l.x, l.y - 18, 'DYNAMITE SHIELDED (GOD)', '#ffcf54');
+      this.addPopup(l.x, l.y - 18, isWarhead ? 'WARHEAD SHIELDED (GOD)' : 'DYNAMITE SHIELDED (GOD)', '#ffcf54');
       return;
     }
     l.hull = 0;
-    this.shake = 14;
-    this.spawnSparkBurst(l.x, l.y, '#fff799', 26);
-    this.spawnSparkBurst(l.x, l.y, '#ff9d3b', 28);
-    this.spawnSparkBurst(l.x, l.y, '#ff2e97', 24);
-    this.addPopup(l.x, l.y - 20, 'BOOM! DYNAMITE DETONATED!', '#ff3864');
-    this.triggerGameOver('DYNAMITE DETONATED ON IMPACT');
+    if (isWarhead) {
+      if (this.attachedObj) {
+        this.attachedObj.destroyed = true;
+        this.attachedObj = null;
+      }
+      this.spawnAtomicBlast(l.x, l.y);
+      this.addPopup(l.x, l.y - 24, '☢ WARHEAD DETONATED!', '#fff066');
+      this.triggerGameOver('OBLITERATED BY ATOMIC WARHEAD', 2400, { atomicTriggered: true });
+    } else {
+      this.shake = 14;
+      this.spawnSparkBurst(l.x, l.y, '#fff799', 26);
+      this.spawnSparkBurst(l.x, l.y, '#ff9d3b', 28);
+      this.spawnSparkBurst(l.x, l.y, '#ff2e97', 24);
+      this.addPopup(l.x, l.y - 20, 'BOOM! DYNAMITE DETONATED!', '#ff3864');
+      this.triggerGameOver('DYNAMITE DETONATED ON IMPACT');
+    }
     this.cb.onHudUpdate(this);
   }
 
@@ -2972,7 +3023,7 @@ export class GameEngine {
     return true;
   }
 
-  triggerGameOver(reason) {
+  triggerGameOver(reason, delayMs = 850, { atomicTriggered = false } = {}) {
     const l = this.lander;
     if (this.debugInfiniteHealth) {
       // God mode: absorb the lethal hit, refill the lander and keep flying.
@@ -2992,11 +3043,22 @@ export class GameEngine {
     }
     if (l.crashed) return;
     l.crashed = true;
+    const isFuelLoss = String(reason || '').startsWith('OUT OF FUEL');
+    if (!atomicTriggered && !isFuelLoss && this.isCarryingWarhead()) {
+      if (this.attachedObj) {
+        this.attachedObj.destroyed = true;
+        this.attachedObj = null;
+      }
+      this.spawnAtomicBlast(l.x, l.y);
+      this.addPopup(l.x, l.y - 24, '☢ WARHEAD DETONATED!', '#fff066');
+      reason = 'OBLITERATED BY ATOMIC WARHEAD';
+      delayMs = Math.max(delayMs, 2400);
+    }
     this.cargoBody.active = false;
     this.clearInputs();
     this.audio.updateThruster(0);
     this.audio.playCrash();
-    this.shake = 10;
+    this.shake = Math.max(this.shake, 10);
     this.spawnSparkBurst(l.x, l.y, '#ff6b57', 28);
     this.spawnSparkBurst(l.x, l.y, '#ffca4f', 20);
 
@@ -3018,7 +3080,7 @@ export class GameEngine {
         }
         this.cb.onOverlayChange('gameover');
       }
-    }, 850);
+    }, delayMs);
   }
 
   // Dynamic short-rope tethered cargo pendulum simulation for the attached winch object
@@ -3180,16 +3242,25 @@ export class GameEngine {
           obj.resting = true;
           obj.droppedInAir = false;
         } else if (obj.explosive && obj.droppedInAir) {
-          // Dynamite dropped from ANY height in air explodes!
+          // Explosive cargo dropped from ANY height in air explodes!
+          const isWarhead = obj.cargoStyle === 'crashed_warhead';
           obj.destroyed = true;
-          this.shake = Math.max(this.shake, 10);
-          this.spawnSparkBurst(obj.x, obj.y, '#fff799', 22);
-          this.spawnSparkBurst(obj.x, obj.y, '#ff9d3b', 24);
-          this.spawnSparkBurst(obj.x, obj.y, '#ff2e97', 18);
-          this.audio.playCrash();
-          this.addPopup(obj.x, obj.y - 16, 'BOOM! DYNAMITE DETONATED!', '#ff3864');
-          if (this.activeMission && obj.missionId === this.activeMission.id) {
-            this.abandonActiveMission('DYNAMITE DETONATED ON DROP — MISSION ABANDONED!');
+          if (isWarhead) {
+            this.spawnAtomicBlast(obj.x, obj.y);
+            this.addPopup(obj.x, obj.y - 24, '☢ WARHEAD DETONATED!', '#fff066');
+            if (this.activeMission && obj.missionId === this.activeMission.id) {
+              this.abandonActiveMission('WARHEAD DETONATED ON DROP — MISSION ABANDONED!');
+            }
+          } else {
+            this.shake = Math.max(this.shake, 10);
+            this.spawnSparkBurst(obj.x, obj.y, '#fff799', 22);
+            this.spawnSparkBurst(obj.x, obj.y, '#ff9d3b', 24);
+            this.spawnSparkBurst(obj.x, obj.y, '#ff2e97', 18);
+            this.audio.playCrash();
+            this.addPopup(obj.x, obj.y - 16, 'BOOM! DYNAMITE DETONATED!', '#ff3864');
+            if (this.activeMission && obj.missionId === this.activeMission.id) {
+              this.abandonActiveMission('DYNAMITE DETONATED ON DROP — MISSION ABANDONED!');
+            }
           }
         } else if (obj.kind === 'mission_cargo' && impactSpd > 82) {
           // Regular cargo dropped from too high shatters & abandons mission!
@@ -3256,6 +3327,23 @@ export class GameEngine {
     }
   }
 
+  setWorldTheme(themeId) {
+    const theme = getWorldTheme(themeId);
+    this.worldThemeId = theme.id;
+    if (this.meta?.settings) {
+      this.meta.settings.worldThemeId = theme.id;
+      this.cb.onSaveMeta?.();
+    }
+    if (this.world && this.renderer?.bakeWorldTerrain) {
+      this.renderer.bakeWorldTerrain(this.world, theme.id);
+    }
+    return theme;
+  }
+
+  cycleWorldTheme() {
+    return this.setWorldTheme(getNextWorldThemeId(this.worldThemeId));
+  }
+
   // --- UNIFIED RANDOM EVENTS (Meteor Storm, Alien Pods, Pad Tentacles, Zero-G Gravity Storm) ---
   // Strictly mutually exclusive: never 2 events at once or overlapping!
   isZeroGravity() {
@@ -3268,7 +3356,7 @@ export class GameEngine {
       this.clearActiveEvent(true);
     }
 
-    const types = ['meteor_storm', 'alien_invasion', 'tentacle_infestation', 'gravity_storm', 'electrical_storm'];
+    const types = ['meteor_storm', 'alien_invasion', 'tentacle_infestation', 'gravity_storm', 'electrical_storm', 'reality_fracture', 'dust_storm'];
     const chosen = type || types[Math.floor(Math.random() * types.length)];
 
     if (chosen === 'meteor_storm') {
@@ -3299,6 +3387,38 @@ export class GameEngine {
       this.activeEvent = { type: 'electrical_storm', phase: 'warning', timer: 3.2, strikeAcc: 0 };
       this.audio.playWarning();
       this.cb.onToast('⚠ ELECTRICAL STORM INBOUND — LIGHTNING STRIKES IMMINENT!', true);
+    } else if (chosen === 'reality_fracture') {
+      const originThemeId = this.worldThemeId;
+      const targetThemeId = pickRandomAlternateWorldThemeId(originThemeId);
+      const savedZoom = this.meta?.settings?.cameraZoom ?? this.camera.targetZoom ?? 1.0;
+      this.camera.freeLook = false;
+      this.activeEvent = {
+        type: 'reality_fracture',
+        phase: 'opening',
+        timer: 1.5,
+        duration: 1.5,
+        portalX: this.lander.x,
+        portalY: this.lander.y,
+        portalRadius: 2,
+        savedZoom,
+        originThemeId,
+        targetThemeId,
+        flashAlpha: 0
+      };
+      this.audio.playWarning();
+      this.cb.onToast('🌀 REALITY FRACTURE — DIMENSIONAL PORTAL OPENING!', true);
+    } else if (chosen === 'dust_storm') {
+      const duration = 15 + Math.random() * 15;
+      this.activeEvent = {
+        type: 'dust_storm',
+        phase: 'warning',
+        timer: 3.0,
+        duration,
+        dir: Math.random() < 0.5 ? -1 : 1,
+        intensity: 0
+      };
+      this.audio.playWarning();
+      this.cb.onToast('🌪 DUST STORM INBOUND — LOW SURFACE VISIBILITY!', true);
     }
 
     this.cb.onHudUpdate(this);
@@ -3306,6 +3426,14 @@ export class GameEngine {
   }
 
   clearActiveEvent(silent = false) {
+    if (this.activeEvent?.type === 'reality_fracture') {
+      if (typeof this.activeEvent.savedZoom === 'number') {
+        this.camera.targetZoom = this.activeEvent.savedZoom;
+      }
+      if (this.activeEvent.originThemeId && this.worldThemeId !== this.activeEvent.originThemeId) {
+        this.setWorldTheme(this.activeEvent.originThemeId);
+      }
+    }
     this.activeEvent = null;
     this.meteorStorm.phase = 'idle';
     this.meteorStorm.timer = 999;
@@ -3447,6 +3575,145 @@ export class GameEngine {
           this.lightningBolts = [];
           this.eventCooldown = 46 + Math.random() * 28;
           this.cb.onToast('ELECTRICAL STORM PASSED — SKIES CLEAR', false);
+          this.cb.onHudUpdate(this);
+        }
+      }
+    } else if (ev.type === 'reality_fracture') {
+      ev.timer -= dt;
+      ev.portalX += (l.x - ev.portalX) * Math.min(1, 8 * dt);
+      ev.portalY += (l.y - ev.portalY) * Math.min(1, 8 * dt);
+
+      if (ev.phase === 'opening' || ev.phase === 'return_opening') {
+        this.camera.freeLook = false;
+        const p = Math.max(0, Math.min(1, 1 - ev.timer / ev.duration));
+        ev.portalRadius = 4 + p * 42;
+        ev.flashAlpha = 0;
+        if (Math.random() < 0.75) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = ev.portalRadius + 14 + Math.random() * 24;
+          this.particles.push({
+            x: ev.portalX + Math.cos(ang) * dist,
+            y: ev.portalY + Math.sin(ang) * dist,
+            vx: -Math.cos(ang) * 48,
+            vy: -Math.sin(ang) * 48,
+            life: 0.35 + Math.random() * 0.2,
+            maxLife: 0.55,
+            size: 1.5,
+            color: Math.random() < 0.35 ? '#a3ff47' : Math.random() < 0.5 ? '#ff2e97' : '#00f5ff'
+          });
+        }
+        if (ev.timer <= 0) {
+          ev.phase = ev.phase === 'opening' ? 'zoom_in' : 'return_zoom_in';
+          ev.duration = 1.05;
+          ev.timer = 1.05;
+        }
+      } else if (ev.phase === 'zoom_in' || ev.phase === 'return_zoom_in') {
+        this.camera.freeLook = false;
+        const p = Math.max(0, Math.min(1, 1 - ev.timer / ev.duration));
+        const ease = p * p;
+        const peakZoom = Math.max(2.6, ev.savedZoom * 2.6);
+        this.camera.targetZoom = ev.savedZoom + (peakZoom - ev.savedZoom) * ease;
+        ev.portalRadius = 46 + ease * 28;
+        ev.flashAlpha = Math.pow(p, 2.2);
+        this.shake = Math.max(this.shake, 1.5 + ease * 3.0);
+
+        if (ev.timer <= 0) {
+          const returning = ev.phase === 'return_zoom_in';
+          const destId = returning ? ev.originThemeId : ev.targetThemeId;
+          this.setWorldTheme(destId);
+          this.audio.playUpgrade();
+          this.spawnSparkBurst(l.x, l.y, '#a3ff47', 22);
+          this.spawnSparkBurst(l.x, l.y, '#ff2e97', 18);
+          this.spawnSparkBurst(l.x, l.y, '#00f5ff', 18);
+          ev.phase = returning ? 'return_emerging' : 'emerging';
+          ev.duration = 1.1;
+          ev.timer = 1.1;
+          ev.flashAlpha = 1.0;
+        }
+      } else if (ev.phase === 'emerging' || ev.phase === 'return_emerging') {
+        const p = Math.max(0, Math.min(1, 1 - ev.timer / ev.duration));
+        const easeOut = 1 - Math.pow(1 - p, 2);
+        const peakZoom = Math.max(2.6, ev.savedZoom * 2.6);
+        this.camera.targetZoom = peakZoom + (ev.savedZoom - peakZoom) * easeOut;
+        ev.portalRadius = Math.max(0, 46 * (1 - p));
+        ev.flashAlpha = Math.max(0, 1 - p * 1.45);
+
+        if (ev.timer <= 0) {
+          this.camera.targetZoom = ev.savedZoom;
+          ev.portalRadius = 0;
+          ev.flashAlpha = 0;
+          if (ev.phase === 'emerging') {
+            // Stay in the alternate world for a random 30-60 seconds, then open a return portal back to the original world!
+            const stay = 30 + Math.random() * 30;
+            ev.phase = 'active';
+            ev.duration = stay;
+            ev.timer = stay;
+          } else {
+            this.activeEvent = null;
+            this.eventCooldown = 50 + Math.random() * 28;
+            this.cb.onHudUpdate(this);
+          }
+        }
+      } else if (ev.phase === 'active') {
+        if (ev.timer <= 0) {
+          ev.savedZoom = this.meta?.settings?.cameraZoom ?? this.camera.targetZoom ?? 1.0;
+          ev.portalX = l.x;
+          ev.portalY = l.y;
+          ev.phase = 'return_opening';
+          ev.duration = 1.25;
+          ev.timer = 1.25;
+          this.audio.playWarning();
+        }
+      }
+    } else if (ev.type === 'dust_storm') {
+      ev.timer -= dt;
+      if (ev.phase === 'warning') {
+        ev.intensity = Math.min(0.28, (1 - Math.max(0, ev.timer) / 3.0) * 0.28);
+        if (ev.timer <= 0) {
+          ev.phase = 'active';
+          ev.timer = ev.duration;
+          this.cb.onToast('🌪 DUST STORM ACTIVE — VISIBILITY SEVERELY REDUCED!', true);
+        }
+      } else if (ev.phase === 'active') {
+        const fadeOut = ev.timer < 2.5 ? Math.max(0, ev.timer / 2.5) : 1;
+        const targetInt = fadeOut;
+        ev.intensity += (targetInt - ev.intensity) * Math.min(1, 3.2 * dt);
+
+        // Spawn blowing surface dust grains strictly in open air above terrain & water
+        if (Math.random() < 0.85 && this.particles.length < 360 && this.world) {
+          const zoom = Math.max(0.28, this.camera.zoom || 1);
+          const viewW = (this.renderer?.vw || 440) / zoom;
+          const viewH = (this.renderer?.vh || 320) / zoom;
+          const px = this.camera.x + (Math.random() - 0.5) * viewW * 1.1;
+          const py = this.camera.y + (Math.random() - 0.5) * viewH;
+          const tx = Math.floor(px / TILE_SIZE);
+          const ty = Math.floor(py / TILE_SIZE);
+          const cx = Math.max(0, Math.min(this.world.cols - 1, tx));
+          const surfPx = (this.world.surfaceY?.[cx] ?? 48) * TILE_SIZE;
+          if (
+            py > -180 &&
+            py < Math.min(surfPx - 2, this.world.seaLevelPx - 2) &&
+            this.world.getTile(tx, ty) === TILE.AIR &&
+            !this.getWaterAt(px, py)
+          ) {
+            this.particles.push({
+              isDust: true,
+              x: px,
+              y: py,
+              vx: ev.dir * (110 + Math.random() * 90),
+              vy: 4 + Math.random() * 14,
+              life: 0.45 + Math.random() * 0.35,
+              maxLife: 0.8,
+              size: 1.4 + Math.random() * 1.4,
+              color: Math.random() < 0.5 ? '#e6a873' : '#b86b44'
+            });
+          }
+        }
+
+        if (ev.timer <= 0) {
+          this.activeEvent = null;
+          this.eventCooldown = 44 + Math.random() * 28;
+          this.cb.onToast('DUST STORM CLEARED — VISIBILITY RESTORED', false);
           this.cb.onHudUpdate(this);
         }
       }
@@ -4742,6 +5009,138 @@ export class GameEngine {
     }
   }
 
+  spawnAtomicBlast(x, y) {
+    this.atomicBlasts.push({
+      x,
+      y,
+      t: 0,
+      duration: 6.0,
+      seed: Math.random() * 100,
+      emberAcc: 0,
+      shockwaveHitLander: Boolean(this.lander?.crashed)
+    });
+    this.shake = Math.max(this.shake, 22);
+    this.audio.playCrash();
+    if (this.audio.playMeteorImpact) this.audio.playMeteorImpact();
+
+    // Intense initial shockwave sparks & rising fiery debris
+    this.spawnSparkBurst(x, y, '#ffffff', 30);
+    this.spawnSparkBurst(x, y, '#fff066', 36);
+    this.spawnSparkBurst(x, y, '#ff7b24', 42);
+    this.spawnSparkBurst(x, y, '#ff2e63', 28);
+
+    // Ground-skimming shockwave dust jets
+    for (let i = 0; i < 28; i++) {
+      const dir = i % 2 === 0 ? 1 : -1;
+      const spd = 45 + Math.random() * 115;
+      this.particles.push({
+        x: x + dir * (4 + Math.random() * 12),
+        y: y - Math.random() * 6,
+        vx: dir * spd,
+        vy: -(6 + Math.random() * 24),
+        life: 0.7 + Math.random() * 0.9,
+        maxLife: 1.6,
+        size: 1.5 + Math.random() * 2.2,
+        color: Math.random() < 0.45 ? '#ffd480' : '#ff8c42'
+      });
+    }
+  }
+
+  updateAtomicBlasts(dt) {
+    if (!this.atomicBlasts || this.atomicBlasts.length === 0) return;
+    for (let i = this.atomicBlasts.length - 1; i >= 0; i--) {
+      const b = this.atomicBlasts[i];
+      b.t += dt;
+
+      // Expanding atomic shockwave throws & damages the lander relative to distance from ground zero
+      if (!b.shockwaveHitLander && this.lander && !this.lander.crashed && b.t <= 1.85) {
+        const sp = Math.min(1, b.t / 1.7);
+        const shockR = 14 + (1 - Math.pow(1 - sp, 2.4)) * 320;
+        const l = this.lander;
+        const dx = l.x - b.x;
+        const dy = l.y - b.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= shockR) {
+          b.shockwaveHitLander = true;
+          const maxBlastDist = 340;
+          const factor = Math.max(0, 1 - dist / maxBlastDist);
+          if (factor > 0.02) {
+            const shelterMult = this.hasBlastLineOfSight(b.x, b.y, l.x, l.y) ? 1.0 : 0.55;
+            const nx = dist > 2 ? dx / dist : 0;
+            const ny = dist > 2 ? dy / dist : -1;
+
+            if (!this.runStats.chassis.stats.phaseGhost) {
+              // Catapult the lander away from the blast & launch it off any pad/ground
+              if (l.landedPad || l.landedGround) {
+                l.y -= 4;
+              }
+              l.landedPad = null;
+              l.landedGround = false;
+              const throwSpd = (135 + Math.pow(factor, 0.7) * 210) * shelterMult;
+              l.vx += nx * throwSpd;
+              l.vy += ny * throwSpd - (55 + factor * 95) * shelterMult;
+              l.angVel += (nx >= 0 ? 1 : -1) * (5.5 + factor * 11.5) * shelterMult;
+            }
+
+            if (this.debugInfiniteHealth) {
+              l.hull = l.maxHull;
+              this.addPopup(l.x, l.y - 16, 'SHOCKWAVE (GOD)', '#00f5ff');
+            } else if (!this.runStats.chassis.stats.phaseGhost) {
+              const rawDmg = (8 + Math.pow(factor, 1.35) * 115) * shelterMult;
+              const dmg = Math.max(5, Math.round(rawDmg * this.runStats.damageMult));
+              l.hull = Math.max(0, l.hull - dmg);
+              l.hurtTimer = 0.6;
+              l.healLock = Math.max(l.healLock || 0, 2.8);
+              this.shake = Math.max(this.shake, 5 + factor * 10);
+              this.spawnSparkBurst(l.x, l.y, '#ff9d3b', Math.round(8 + factor * 18));
+              this.addPopup(l.x, l.y - 16, `SHOCKWAVE -${dmg} HULL`, '#ff6b35');
+              this.audio.playHit();
+              if (l.hull <= 0) {
+                this.triggerGameOver('DESTROYED BY ATOMIC SHOCKWAVE', 1800, { atomicTriggered: true });
+              }
+            }
+            this.cb.onHudUpdate(this);
+          }
+        }
+      }
+
+      // Spawn rising incandescent embers & fallout ash while the mushroom cloud billows
+      if (b.t < 4.2) {
+        b.emberAcc += dt * 36;
+        while (b.emberAcc >= 1) {
+          b.emberAcc -= 1;
+          const rise = 1 - Math.pow(1 - Math.min(1, b.t / 3.2), 3);
+          const stemH = 14 + rise * 128;
+          const capRx = 18 + Math.min(1, Math.max(0, (b.t - 0.1) / 2.6)) * 72;
+          const fromCap = Math.random() < 0.65;
+          const px = fromCap
+            ? b.x + (Math.random() - 0.5) * capRx * 1.85
+            : b.x + (Math.random() - 0.5) * 26;
+          const py = fromCap
+            ? b.y - stemH + (Math.random() - 0.5) * 26
+            : b.y - Math.random() * stemH;
+          const isHot = b.t < 2.8 && Math.random() < 0.65;
+          this.particles.push({
+            x: px,
+            y: py,
+            vx: (px - b.x) * (fromCap ? 0.35 : 0.08) + (Math.random() - 0.5) * 14,
+            vy: fromCap ? -(8 + Math.random() * 22) : -(24 + Math.random() * 34),
+            life: 0.8 + Math.random() * 1.1,
+            maxLife: 1.9,
+            size: isHot ? (1.0 + Math.random() * 1.4) : (1.6 + Math.random() * 2.2),
+            color: isHot
+              ? (Math.random() < 0.45 ? '#fff38a' : '#ff8a2b')
+              : (Math.random() < 0.5 ? '#755068' : '#3d243b')
+          });
+        }
+      }
+
+      if (b.t >= b.duration) {
+        this.atomicBlasts.splice(i, 1);
+      }
+    }
+  }
+
   spawnSparkBurst(x, y, color, count) {
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
@@ -4819,13 +5218,21 @@ export class GameEngine {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
 
-      // Remove ambient particles immediately if they drift into solid terrain
-      if (p.ambient && this.world) {
+      // Remove ambient or surface dust particles immediately if they drift into solid terrain or water
+      if ((p.ambient || p.isDust) && this.world) {
         const tx = Math.floor(p.x / TILE_SIZE);
         const ty = Math.floor(p.y / TILE_SIZE);
         if (this.world.getTile(tx, ty) !== TILE.AIR) {
           this.particles.splice(i, 1);
           continue;
+        }
+        if (p.isDust) {
+          const cx = Math.max(0, Math.min(this.world.cols - 1, tx));
+          const surfPx = (this.world.surfaceY?.[cx] ?? 48) * TILE_SIZE;
+          if (p.y >= surfPx - 1 || p.y >= this.world.seaLevelPx - 1 || this.getWaterAt(p.x, p.y)) {
+            this.particles.splice(i, 1);
+            continue;
+          }
         }
       }
 

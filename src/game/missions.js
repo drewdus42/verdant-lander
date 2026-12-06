@@ -360,27 +360,28 @@ export function generateSectorContracts(world, sectorNum) {
         desc: `Handle with extreme care! Gently tow the live warhead back to ${basePad.name}.`
       }
     ];
-    const v = variants[(sectorNum + cid) % variants.length];
-    contracts.push({
-      id: `c_${sectorNum}_${cid++}`,
-      title: v.title,
-      type: 'pod_recovery',
-      cargoStyle: v.cargoStyle,
-      zoneTag: 'SURFACE',
-      riskTag: v.riskTag,
-      fromPadId: basePad.id,
-      fromName: 'CRASH SITE',
-      toPadId: basePad.id,
-      toName: basePad.name,
-      mass: v.mass,
-      fragile: v.fragile,
-      explosive: v.explosive,
-      integrity: 100,
-      reward: v.reward,
-      pickedUp: false,
-      completed: false,
-      desc: v.desc
-    });
+    for (const v of variants) {
+      contracts.push({
+        id: `c_${sectorNum}_${cid++}`,
+        title: v.title,
+        type: 'pod_recovery',
+        cargoStyle: v.cargoStyle,
+        zoneTag: 'SURFACE',
+        riskTag: v.riskTag,
+        fromPadId: basePad.id,
+        fromName: 'CRASH SITE',
+        toPadId: basePad.id,
+        toName: basePad.name,
+        mass: v.mass,
+        fragile: v.fragile,
+        explosive: v.explosive,
+        integrity: 100,
+        reward: v.reward,
+        pickedUp: false,
+        completed: false,
+        desc: v.desc
+      });
+    }
   }
 
   // 10. Thermal Core (overheats & explodes if carried too long — cool in ponds/ocean/waterfalls!)

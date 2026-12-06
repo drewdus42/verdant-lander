@@ -4,6 +4,7 @@
 
 import { PALETTE, TILE } from './palette.js';
 import { TILE_SIZE } from './worldGen.js';
+import { getWorldTheme } from './worldThemes.js';
 
 
 function hash2d(x, y) {
@@ -20,6 +21,9 @@ export class PixelRenderer {
 
     this.lightCanvas = document.createElement('canvas');
     this.lctx = this.lightCanvas.getContext('2d');
+
+    this.caveBgCanvas = document.createElement('canvas');
+    this.cbctx = this.caveBgCanvas.getContext('2d');
 
     // Cached radial glow sprite reused by every crystal outcrop (zero per-frame gradient allocations)
     this.crystalGlow = this.makeGlowSprite(96);
@@ -86,14 +90,18 @@ export class PixelRenderer {
 
     this.lightCanvas.width = Math.max(160, Math.round(this.cssW * 0.5));
     this.lightCanvas.height = Math.max(160, Math.round(this.cssH * 0.5));
+    this.caveBgCanvas.width = Math.max(160, Math.round(this.cssW * 0.5));
+    this.caveBgCanvas.height = Math.max(160, Math.round(this.cssH * 0.5));
 
     this.ctx.imageSmoothingEnabled = true;
     this.lctx.imageSmoothingEnabled = true;
+    this.cbctx.imageSmoothingEnabled = true;
   }
 
   // Precompute merged horizontal vector runs, cap runs, edge highlights & cached gradients
   // so terrain renders LIVE in pure native-DPI vector at 60 FPS on both Chrome AND Firefox!
-  bakeWorldTerrain(world) {
+  bakeWorldTerrain(world, themeId = 'verdant') {
+    const theme = getWorldTheme(themeId);
     const { cols, rows, getTile } = world;
     const S = TILE_SIZE;
     const seaTile = Math.round(world.seaLevelPx / S);
@@ -239,9 +247,9 @@ export class PixelRenderer {
     const strateSeamTints = [];
     for (let i = 0; i < STRATE_STEPS; i++) {
       const t = i / (STRATE_STEPS - 1);
-      strateLightTints.push(`rgba(198, 96, 255, ${(0.115 * (1 - 0.6 * t)).toFixed(3)})`);
-      strateDarkTints.push(`rgba(2, 0, 8, ${(0.17 + 0.37 * t).toFixed(3)})`);
-      strateSeamTints.push(`rgba(255, 128, 222, ${(0.125 * (1 - 0.7 * t)).toFixed(3)})`);
+      strateLightTints.push(`rgba(${theme.strataLightRgb}, ${(0.115 * (1 - 0.6 * t)).toFixed(3)})`);
+      strateDarkTints.push(`rgba(${theme.strataDarkRgb}, ${(0.17 + 0.37 * t).toFixed(3)})`);
+      strateSeamTints.push(`rgba(${theme.strataSeamRgb}, ${(0.125 * (1 - 0.7 * t)).toFixed(3)})`);
     }
 
     // 2. Precompute vertical rock grid segments every 3 columns (zero clip path needed!)
@@ -264,24 +272,79 @@ export class PixelRenderer {
 
     // 3. Cache world-space terrain gradients ONCE per sector (zero per-frame gradient allocations!)
     const rockGrad = ctx.createLinearGradient(0, 20 * S, 0, rows * S);
-    rockGrad.addColorStop(0, '#3b1763');
-    rockGrad.addColorStop(0.24, '#240d45');
-    rockGrad.addColorStop(0.46, '#15072b');
-    rockGrad.addColorStop(0.72, '#0f0524');
-    rockGrad.addColorStop(1, '#070214');
+    for (const [stop, col] of theme.rockGrad) rockGrad.addColorStop(stop, col);
     const surfGrad = rockGrad;
     const caveGrad = rockGrad;
 
     const floorGrad = ctx.createLinearGradient(0, 60 * S, 0, rows * S);
-    floorGrad.addColorStop(0, '#36135c');
-    floorGrad.addColorStop(1, '#140626');
+    floorGrad.addColorStop(0, theme.floorGrad[0]);
+    floorGrad.addColorStop(1, theme.floorGrad[1]);
 
     const beachGrad = ctx.createLinearGradient(0, 38 * S, 0, 56 * S);
-    beachGrad.addColorStop(0, '#f5ba84');
-    beachGrad.addColorStop(0.5, '#cc7678');
-    beachGrad.addColorStop(1, '#58255c');
+    for (const [stop, col] of theme.beachGrad) beachGrad.addColorStop(stop, col);
+
+    // 3b. Precompute exact per-column final surface mask height (hugs every terrain step & pad, bridges sinkhole mouths horizontally!)
+    const rawTopSolid = new Int32Array(cols);
+    const isSinkholeCol = new Uint8Array(cols);
+    for (let tx = 0; tx < cols; tx++) {
+      let top = rows - 1;
+      for (let ty = 0; ty < rows; ty++) {
+        if (getTile(tx, ty) !== TILE.AIR) {
+          top = ty;
+          break;
+        }
+      }
+      rawTopSolid[tx] = top;
+      const origSurf = world.surfaceY ? (world.surfaceY[tx] ?? top) : top;
+      if (top - origSurf > 7) {
+        isSinkholeCol[tx] = 1;
+      }
+    }
+    const surfaceMaskY = new Int32Array(cols);
+    const dustMaskY = new Int32Array(cols);
+    const sinkholeLips = [];
+    let lipStart = -1;
+    let lipYVal = 0;
+    for (let tx = 0; tx <= cols; tx++) {
+      const inSink = tx < cols && isSinkholeCol[tx];
+      if (inSink) {
+        let lCol = tx;
+        while (lCol > 0 && isSinkholeCol[lCol]) lCol--;
+        let rCol = tx;
+        while (rCol < cols - 1 && isSinkholeCol[rCol]) rCol++;
+        const ly = Math.max(rawTopSolid[lCol], rawTopSolid[rCol]);
+        surfaceMaskY[tx] = ly;
+        dustMaskY[tx] = ly;
+        if (lipStart < 0) {
+          lipStart = tx;
+          lipYVal = ly;
+        }
+      } else {
+        if (tx < cols) {
+          surfaceMaskY[tx] = rawTopSolid[tx];
+          let topWaterOrSolid = rawTopSolid[tx];
+          if (world.getWater) {
+            for (let ty = 0; ty < rawTopSolid[tx]; ty++) {
+              if (world.getWater(tx, ty) > 0) {
+                topWaterOrSolid = ty;
+                break;
+              }
+            }
+          }
+          dustMaskY[tx] = Math.min(topWaterOrSolid, seaTile);
+        }
+        if (lipStart >= 0) {
+          sinkholeLips.push({ x: lipStart * S, y: lipYVal * S, w: (tx - lipStart) * S });
+          lipStart = -1;
+        }
+      }
+    }
 
     this.terrainCache = {
+      themeId: theme.id,
+      surfaceMaskY,
+      dustMaskY,
+      sinkholeLips,
       rowRuns,
       beachRegions,
       turfCaps,
@@ -311,7 +374,7 @@ export class PixelRenderer {
   }
 
   // Render visible terrain LIVE in native high-DPI vector — razor-sharp at EVERY zoom & buttery smooth in Firefox!
-  drawVectorTerrain(ctx, world, camX, camY, viewW, viewH) {
+  drawVectorTerrain(ctx, world, camX, camY, viewW, viewH, theme) {
     const cache = this.terrainCache;
     if (!cache) return;
     const S = TILE_SIZE;
@@ -448,31 +511,31 @@ export class PixelRenderer {
     }
 
     // 2. Batched Vertical Edge Rim Highlights
-    ctx.fillStyle = 'rgba(255, 66, 179, 0.68)';
+    ctx.fillStyle = theme.wallLeftSurf;
     for (let i = 0; i < wallLeftSurf.length; i++) {
       const e = wallLeftSurf[i];
       if (e.x < minX || e.x > maxX || e.y < minY || e.y > maxY) continue;
       ctx.fillRect(e.x, e.y, 2.0, S);
     }
-    ctx.fillStyle = 'rgba(0, 235, 255, 0.45)';
+    ctx.fillStyle = theme.wallRightSurf;
     for (let i = 0; i < wallRightSurf.length; i++) {
       const e = wallRightSurf[i];
       if (e.x < minX || e.x > maxX || e.y < minY || e.y > maxY) continue;
       ctx.fillRect(e.x, e.y, 1.8, S);
     }
-    ctx.fillStyle = 'rgba(130, 58, 200, 0.35)';
+    ctx.fillStyle = theme.wallLeftCave;
     for (let i = 0; i < wallLeftCave.length; i++) {
       const e = wallLeftCave[i];
       if (e.x < minX || e.x > maxX || e.y < minY || e.y > maxY) continue;
       ctx.fillRect(e.x, e.y, 1.2, S);
     }
-    ctx.fillStyle = 'rgba(0, 210, 240, 0.24)';
+    ctx.fillStyle = theme.wallRightCave;
     for (let i = 0; i < wallRightCave.length; i++) {
       const e = wallRightCave[i];
       if (e.x < minX || e.x > maxX || e.y < minY || e.y > maxY) continue;
       ctx.fillRect(e.x, e.y, 1.2, S);
     }
-    ctx.fillStyle = 'rgba(120, 48, 186, 0.30)';
+    ctx.fillStyle = theme.caveCeil;
     for (let i = 0; i < caveCeilRuns.length; i++) {
       const c = caveCeilRuns[i];
       if (c.x + c.w < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
@@ -483,39 +546,39 @@ export class PixelRenderer {
     for (let i = 0; i < turfCaps.length; i++) {
       const c = turfCaps[i];
       if (c.x + c.w < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
-      ctx.fillStyle = 'rgba(8, 2, 22, 0.55)';
+      ctx.fillStyle = theme.turfCap.shadow;
       ctx.fillRect(c.x - 0.5, c.y + 2.5, c.w + 1, 2.4);
-      ctx.fillStyle = '#08636b';
+      ctx.fillStyle = theme.turfCap.deep;
       ctx.fillRect(c.x - 0.6, c.y + 1.5, c.w + 1.2, 2.2);
-      ctx.fillStyle = '#00e6a8';
+      ctx.fillStyle = theme.turfCap.mid;
       ctx.fillRect(c.x - 0.6, c.y - 0.6, c.w + 1.2, 2.5);
-      ctx.fillStyle = 'rgba(210, 255, 245, 0.85)';
+      ctx.fillStyle = theme.turfCap.hi;
       ctx.fillRect(c.x, c.y - 0.8, c.w, 1.0);
     }
     for (let i = 0; i < beachCaps.length; i++) {
       const c = beachCaps[i];
       if (c.x + c.w < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
-      ctx.fillStyle = '#f29e7e';
+      ctx.fillStyle = theme.beachCap.mid;
       ctx.fillRect(c.x - 0.4, c.y + 0.8, c.w + 0.8, 2.0);
-      ctx.fillStyle = '#ffe4a8';
+      ctx.fillStyle = theme.beachCap.hi;
       ctx.fillRect(c.x - 0.4, c.y - 0.6, c.w + 0.8, 1.5);
     }
     for (let i = 0; i < beachSubCaps.length; i++) {
       const c = beachSubCaps[i];
       if (c.x + c.w < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
-      ctx.fillStyle = '#8a4c78';
+      ctx.fillStyle = theme.beachSubCap.mid;
       ctx.fillRect(c.x - 0.4, c.y + 0.8, c.w + 0.8, 2.0);
-      ctx.fillStyle = '#c48ea6';
+      ctx.fillStyle = theme.beachSubCap.hi;
       ctx.fillRect(c.x - 0.4, c.y - 0.6, c.w + 0.8, 1.5);
     }
     for (let i = 0; i < mossCaps.length; i++) {
       const c = mossCaps[i];
       if (c.x + c.w < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
-      ctx.fillStyle = '#123e66';
+      ctx.fillStyle = theme.mossCap.deep;
       ctx.fillRect(c.x - 0.5, c.y + 1.4, c.w + 1.0, 2.0);
-      ctx.fillStyle = '#00d4a4';
+      ctx.fillStyle = theme.mossCap.mid;
       ctx.fillRect(c.x - 0.5, c.y - 0.6, c.w + 1.0, 2.2);
-      ctx.fillStyle = '#70ffdc';
+      ctx.fillStyle = theme.mossCap.hi;
       ctx.fillRect(c.x, c.y - 0.7, c.w, 0.9);
     }
 
@@ -551,6 +614,11 @@ export class PixelRenderer {
     const { cssW, cssH, dpr, vw, vh, pixelScale } = this;
     const { world, lander, camera, particles, time, activeMission, runStats } = state;
 
+    const theme = getWorldTheme(state.worldThemeId);
+    if (world && (!this.terrainCache || this.terrainCache.themeId !== theme.id)) {
+      this.bakeWorldTerrain(world, theme.id);
+    }
+
     const zoom = camera.zoom || 1.0;
     const viewW = vw / zoom;
     const viewH = vh / zoom;
@@ -565,7 +633,7 @@ export class PixelRenderer {
     ctx.imageSmoothingEnabled = true;
 
     // 1. Iconic Synthwave Sunset Sky, Starfield, Sliced Sun, Grid & Rim-Lit Mountains
-    this.drawBackground(ctx, cssW, cssH, camera.x, camera.y, caveBlend, time, world);
+    this.drawBackground(ctx, cssW, cssH, camera.x, camera.y, caveBlend, time, world, theme);
 
     // --- WORLD-SPACE HIGH-DPI VECTOR PASS ---
     ctx.save();
@@ -573,12 +641,17 @@ export class PixelRenderer {
     ctx.scale(worldToCss, worldToCss);
     ctx.translate(-camX, -camY);
 
-    if (caveBlend > 0.04) {
+    // 1b. Masked Underground Cavern Parallax Backdrop (replaces sky behind sinkholes & caves!)
+    if (this.terrainCache?.surfaceMaskY && camY + viewH > 24 * TILE_SIZE) {
+      this.drawUndergroundParallax(ctx, cssW, cssH, world, camX, camY, viewW, viewH, worldToCss, time, theme);
+    }
+
+    if (camY + viewH > 28 * TILE_SIZE) {
       this.drawSkylightBeams(ctx, world, camX, camY, viewW, viewH, time);
     }
 
     // Infinite Shimmering Synthwave Ocean & Algorithmic Ponds (deep water base pass)
-    this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, false);
+    this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, false, theme);
     if (state.castawayIsland) {
       this.drawCastawayIsland(ctx, state.castawayIsland, time);
     }
@@ -592,19 +665,19 @@ export class PixelRenderer {
     for (const p of world.props) {
       if (p.type !== 'statue_liberty') continue;
       if (p.x < camX - 48 || p.x > camX + viewW + 48 || p.y < camY - 48 || p.y > camY + viewH + 48) continue;
-      this.sprites.drawProp(ctx, p, time);
+      this.sprites.drawProp(ctx, p, time, theme);
     }
     if (state.padTentacles && state.padTentacles.length > 0) {
       this.drawPadTentacles(ctx, state.padTentacles, time);
     }
 
     // Live Native-DPI Vector Terrain & Landing Pads (infinitely sharp at any zoom!)
-    this.drawVectorTerrain(ctx, world, camX, camY, viewW, viewH);
+    this.drawVectorTerrain(ctx, world, camX, camY, viewW, viewH, theme);
 
     // Cascading Synthwave Waterfalls pouring down cliffs & cave walls!
     this.drawWaterfalls(ctx, world, camX, camY, viewW, viewH, time);
 
-    this.drawProps(ctx, world, camX, camY, viewW, viewH, time);
+    this.drawProps(ctx, world, camX, camY, viewW, viewH, time, theme);
     if (state.oreNodes && state.oreNodes.length > 0) {
       this.drawOreNodes(ctx, state.oreNodes, time);
     }
@@ -631,6 +704,10 @@ export class PixelRenderer {
       this.drawLightningBolts(ctx, state.lightningBolts);
     }
 
+    if (state.activeEvent?.type === 'reality_fracture') {
+      this.drawRealityFracturePortal(ctx, state.activeEvent, time);
+    }
+
     if (!lander.crashed) {
       this.drawHangingCargo(ctx, state, time);
       this.drawLander(ctx, lander, time, activeMission);
@@ -643,19 +720,25 @@ export class PixelRenderer {
     }
 
     // Translucent ocean & pond surface shimmer + neon wave crests over submerged lander!
-    this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, true);
+    this.drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, true, theme);
     this.drawPonds(ctx, world, camX, camY, viewW, viewH, time, true);
+
+    // Surface Dust Storm atmospheric haze & blowing sand (strictly above terrain surface!)
+    if (state.activeEvent?.type === 'dust_storm' && (state.activeEvent.intensity || 0) > 0.01) {
+      this.drawDustStorm(ctx, world, lander, camX, camY, viewW, viewH, state.activeEvent, time, runStats);
+    }
 
     ctx.restore();
 
-    const caveDarkActive = caveBlend > 0.1 && !state.debugNoCaveDarkness;
+    const caveDarkActive = !state.debugNoCaveDarkness && camY + viewH > 24 * TILE_SIZE;
     if (caveDarkActive) {
-      this.drawCaveLighting(ctx, cssW, cssH, lander, camX, camY, worldToCss, caveBlend, runStats, world, time, state);
+      this.drawCaveLighting(ctx, cssW, cssH, lander, camX, camY, viewW, viewH, worldToCss, surfaceLinePx, runStats, world, time, state);
     }
 
-    // Emissive world-space pass AFTER cave darkness: popups & glowing lasers!
+    // Emissive world-space pass AFTER cave darkness: popups, atomic mushroom clouds & glowing lasers!
     const hasBeams = (state.harvestBeams && state.harvestBeams.length > 0) || (state.defenseBeams && state.defenseBeams.length > 0);
-    if ((state.popups && state.popups.length > 0) || (caveDarkActive && hasBeams)) {
+    const hasAtomicBlasts = state.atomicBlasts && state.atomicBlasts.length > 0;
+    if ((state.popups && state.popups.length > 0) || (caveDarkActive && hasBeams) || hasAtomicBlasts) {
       ctx.save();
       ctx.scale(worldToCss, worldToCss);
       ctx.translate(-camX, -camY);
@@ -663,10 +746,29 @@ export class PixelRenderer {
         if (state.harvestBeams?.length) this.drawHarvestBeams(ctx, state.harvestBeams, time);
         if (state.defenseBeams?.length) this.drawHarvestBeams(ctx, state.defenseBeams, time);
       }
+      if (hasAtomicBlasts) {
+        this.drawAtomicBlasts(ctx, state.atomicBlasts, time);
+      }
       if (state.popups && state.popups.length > 0) {
         this.drawPopups(ctx, state.popups);
       }
       ctx.restore();
+    }
+
+    // Full-screen chromatic rift flash during Reality Fracture portal transition
+    if (state.activeEvent?.type === 'reality_fracture' && state.activeEvent.flashAlpha > 0.01) {
+      const a = Math.min(1, state.activeEvent.flashAlpha);
+      const fg = ctx.createRadialGradient(cssW * 0.5, cssH * 0.5, 10, cssW * 0.5, cssH * 0.5, Math.max(cssW, cssH) * 0.72);
+      fg.addColorStop(0, `rgba(245, 255, 235, ${(a * 0.98).toFixed(3)})`);
+      fg.addColorStop(0.55, `rgba(163, 255, 71, ${(a * 0.65).toFixed(3)})`);
+      fg.addColorStop(1, `rgba(180, 30, 220, ${(a * 0.85).toFixed(3)})`);
+      ctx.fillStyle = fg;
+      ctx.fillRect(0, 0, cssW, cssH);
+    }
+
+    // Blinding screen-space atomic flash on warhead detonation
+    if (hasAtomicBlasts) {
+      this.drawAtomicFlash(ctx, cssW, cssH, state.atomicBlasts, camX, camY, worldToCss);
     }
 
     if (state.mode === 'playing') {
@@ -676,19 +778,19 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  drawBackground(ctx, w, h, camX, camY, caveBlend, time, world) {
+  drawBackground(ctx, w, h, camX, camY, caveBlend, time, world, theme = getWorldTheme('verdant')) {
     // Smooth sky transition into deep starry space as altitude increases (infinite sky!)
     const spaceBlend = Math.max(0, Math.min(1, (120 - camY) / 520));
 
     // Deep Space / Cavern Base Backdrop
     const baseBg = ctx.createLinearGradient(0, 0, 0, h);
     if (caveBlend < 0.5 && spaceBlend > 0.01) {
-      baseBg.addColorStop(0, '#02010a');
-      baseBg.addColorStop(0.6, '#050214');
-      baseBg.addColorStop(1, '#0b0420');
+      baseBg.addColorStop(0, theme.spaceBg[0]);
+      baseBg.addColorStop(0.6, theme.spaceBg[1]);
+      baseBg.addColorStop(1, theme.spaceBg[2]);
     } else {
-      baseBg.addColorStop(0, '#070314');
-      baseBg.addColorStop(1, '#14082e');
+      baseBg.addColorStop(0, theme.caveBg[0]);
+      baseBg.addColorStop(1, theme.caveBg[1]);
     }
     ctx.fillStyle = baseBg;
     ctx.fillRect(0, 0, w, h);
@@ -697,22 +799,18 @@ export class PixelRenderer {
       const surfaceAlpha = 1 - caveBlend;
       const skyAlpha = surfaceAlpha * (1 - spaceBlend);
 
-      // 1. Outrun Sunset Sky Gradient (transitions smoothly into dark starry space as you climb!)
+      // 1. Sky Gradient (transitions smoothly into dark starry space as you climb!)
       if (skyAlpha > 0.01) {
         ctx.save();
         ctx.globalAlpha = skyAlpha;
         const sky = ctx.createLinearGradient(0, 0, 0, h);
-        sky.addColorStop(0, '#09041c');
-        sky.addColorStop(0.28, '#260b4d');
-        sky.addColorStop(0.56, '#75156b');
-        sky.addColorStop(0.80, '#e32b7b');
-        sky.addColorStop(1, '#ff7347');
+        for (const [stop, col] of theme.skyStops) sky.addColorStop(stop, col);
         ctx.fillStyle = sky;
         ctx.fillRect(0, 0, w, h);
         ctx.restore();
       }
 
-      // 2. Infinite Full-Height Parallax Starfield (spans 100% of viewport height down to mountain ridges!)
+      // 2. Infinite Full-Height Parallax Starfield
       ctx.save();
       ctx.globalAlpha = surfaceAlpha;
       const starCount = 140;
@@ -720,11 +818,9 @@ export class PixelRenderer {
         const isDeepStar = i >= 50;
         const speed = i % 3 === 0 ? 0.09 : i % 3 === 1 ? 0.05 : 0.025;
         const sx = (((i * 97.3 - camX * speed) % w) + w) % w;
-        // Spread EVERY star across the full 0..h height (mountains naturally occlude lower stars on the surface!)
         const baseY = hash2d(i, isDeepStar ? 19 : 7) * h;
         const sy = (((baseY - camY * speed * 1.15) % h) + h) % h;
         const tw = 0.5 + Math.sin(time * (1.8 + (i % 4) * 0.45) + i * 1.9) * 0.48;
-        // Subtle in bright lower sunset sky, full crisp brightness across entire screen in space!
         const verticalFade = isDeepStar
           ? Math.min(1, spaceBlend * 1.45)
           : Math.max(spaceBlend, 1 - (sy / Math.max(1, h)) * 0.65);
@@ -732,28 +828,41 @@ export class PixelRenderer {
         if (alpha <= 0.04) continue;
         ctx.fillStyle =
           i % 7 === 0
-            ? `rgba(0, 245, 255, ${alpha.toFixed(2)})`
+            ? `rgba(${theme.starColors[0]}, ${alpha.toFixed(2)})`
             : i % 11 === 0
-              ? `rgba(255, 210, 150, ${alpha.toFixed(2)})`
-              : `rgba(255, 244, 255, ${alpha.toFixed(2)})`;
+              ? `rgba(${theme.starColors[1]}, ${alpha.toFixed(2)})`
+              : `rgba(${theme.starColors[2]}, ${alpha.toFixed(2)})`;
         const r = i % 9 === 0 ? 2.1 : i % 4 === 0 ? 1.5 : 1.05;
         ctx.fillRect(sx - r * 0.5, sy - r * 0.5, r, r);
       }
 
-      // 3. Sliced Synthwave Sun, Clouds, Mountains & Grid — kept solid & naturally pushed downward by parallax!
+      // 3. Sliced Synthwave Sun OR Alien Ringed Planet
       const sunX = Math.max(w * 0.25, Math.min(w * 0.85, w * 0.56 - (camX - 760) * 0.018));
       const sunY = h * 0.28 - (camY - 270) * 0.16;
       const sunR = Math.min(w, h) * 0.21;
 
       if (sunY - sunR * 2.4 < h) {
         const halo = ctx.createRadialGradient(sunX, sunY, sunR * 0.65, sunX, sunY, sunR * 2.4);
-        halo.addColorStop(0, 'rgba(255, 82, 168, 0.48)');
-        halo.addColorStop(0.5, 'rgba(255, 110, 75, 0.18)');
-        halo.addColorStop(1, 'rgba(140, 20, 120, 0)');
+        halo.addColorStop(0, theme.sunHalo[0]);
+        halo.addColorStop(0.5, theme.sunHalo[1]);
+        halo.addColorStop(1, theme.sunHalo[2]);
         ctx.fillStyle = halo;
         ctx.beginPath();
         ctx.arc(sunX, sunY, sunR * 2.4, 0, Math.PI * 2);
         ctx.fill();
+
+        if (theme.celestialKind === 'ringed_planet') {
+          // Back half of planetary ring
+          ctx.save();
+          ctx.translate(sunX, sunY);
+          ctx.rotate(-0.26);
+          ctx.strokeStyle = theme.planetRingInner;
+          ctx.lineWidth = Math.max(2, sunR * 0.11);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, sunR * 1.65, sunR * 0.38, 0, Math.PI, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
 
         ctx.save();
         ctx.beginPath();
@@ -761,21 +870,86 @@ export class PixelRenderer {
         ctx.clip();
 
         const sunGrad = ctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR);
-        sunGrad.addColorStop(0, '#fff799');
-        sunGrad.addColorStop(0.38, '#ff9d3b');
-        sunGrad.addColorStop(0.74, '#ff2a85');
-        sunGrad.addColorStop(1, '#a6127d');
+        for (const [stop, col] of theme.sunGrad) sunGrad.addColorStop(stop, col);
         ctx.fillStyle = sunGrad;
         ctx.fillRect(sunX - sunR, sunY - sunR, sunR * 2, sunR * 2);
 
-        ctx.fillStyle = '#9c196e';
-        const slices = [0.06, 0.22, 0.38, 0.53, 0.67, 0.80];
-        slices.forEach((frac, idx) => {
-          const sy = sunY + sunR * frac;
-          const sh = Math.max(2, sunR * (0.025 + idx * 0.015));
-          ctx.fillRect(sunX - sunR - 2, sy, sunR * 2 + 4, sh);
-        });
+        if (theme.celestialKind === 'ringed_planet') {
+          // Alien atmospheric cloud bands
+          ctx.fillStyle = 'rgba(10, 30, 40, 0.35)';
+          for (const bf of [-0.45, -0.1, 0.28, 0.6]) {
+            ctx.fillRect(sunX - sunR - 2, sunY + sunR * bf, sunR * 2 + 4, Math.max(2, sunR * 0.08));
+          }
+        } else if (theme.celestialKind === 'eclipse_sun') {
+          // Blazing volcanic eclipse: dark charcoal occulting disc inside fiery corona
+          ctx.fillStyle = '#120406';
+          ctx.beginPath();
+          ctx.arc(sunX, sunY, sunR * 0.84, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (theme.celestialKind === 'twin_moons') {
+          // Frosted ice craters on primary moon
+          ctx.fillStyle = 'rgba(14, 77, 122, 0.24)';
+          ctx.beginPath();
+          ctx.arc(sunX - sunR * 0.28, sunY - sunR * 0.22, sunR * 0.18, 0, Math.PI * 2);
+          ctx.arc(sunX + sunR * 0.32, sunY + sunR * 0.18, sunR * 0.14, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (theme.celestialKind === 'astrolabe_sun') {
+          // Concentric golden astrolabe arcs inside the sun
+          ctx.strokeStyle = 'rgba(120, 53, 15, 0.45)';
+          ctx.lineWidth = Math.max(1.5, sunR * 0.035);
+          ctx.beginPath();
+          ctx.arc(sunX, sunY, sunR * 0.65, 0, Math.PI * 2);
+          ctx.arc(sunX, sunY, sunR * 0.35, 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = theme.sunSlice;
+          const slices = [0.06, 0.22, 0.38, 0.53, 0.67, 0.80];
+          slices.forEach((frac, idx) => {
+            const sy = sunY + sunR * frac;
+            const sh = Math.max(2, sunR * (0.025 + idx * 0.015));
+            ctx.fillRect(sunX - sunR - 2, sy, sunR * 2 + 4, sh);
+          });
+        }
         ctx.restore();
+
+        if (theme.celestialKind === 'twin_moons') {
+          // Companion smaller ice moon
+          const m2x = sunX + sunR * 1.38;
+          const m2y = sunY - sunR * 0.42;
+          const m2r = sunR * 0.34;
+          const m2g = ctx.createRadialGradient(m2x - m2r * 0.3, m2y - m2r * 0.3, m2r * 0.1, m2x, m2y, m2r);
+          m2g.addColorStop(0, '#ffffff');
+          m2g.addColorStop(0.6, '#7dd3fc');
+          m2g.addColorStop(1, '#0369a1');
+          ctx.fillStyle = m2g;
+          ctx.beginPath();
+          ctx.arc(m2x, m2y, m2r, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (theme.celestialKind === 'astrolabe_sun') {
+          // Outer golden astrolabe ring
+          ctx.save();
+          ctx.translate(sunX, sunY);
+          ctx.rotate(time * 0.08);
+          ctx.strokeStyle = 'rgba(254, 240, 138, 0.52)';
+          ctx.lineWidth = Math.max(1.8, sunR * 0.03);
+          ctx.beginPath();
+          ctx.arc(0, 0, sunR * 1.24, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (theme.celestialKind === 'ringed_planet') {
+          // Front half of planetary ring
+          ctx.save();
+          ctx.translate(sunX, sunY);
+          ctx.rotate(-0.26);
+          ctx.strokeStyle = theme.planetRing;
+          ctx.lineWidth = Math.max(2.5, sunR * 0.13);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, sunR * 1.65, sunR * 0.38, 0, 0, Math.PI);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       // 3b. Background Sky Easter Egg gliding behind the cloud layer!
@@ -783,7 +957,7 @@ export class PixelRenderer {
         this.drawSkyEasterEgg(ctx, w, h, camX, camY, time, world.skyEasterEgg);
       }
 
-      // 4. Neon-Rimmed Sunset Clouds (pushed cleanly downward below you as you climb!)
+      // 4. Clouds
       const cloudDrift = time * 11;
       for (let i = 0; i < 5; i++) {
         const span = w + 340;
@@ -791,10 +965,10 @@ export class PixelRenderer {
         const cy = h * (0.14 + (i % 3) * 0.12) - (camY - 270) * 0.32;
         if (cy > h + 60 || cy < -60) continue;
         const s = Math.min(w, h) * (0.0013 + (i % 3) * 0.0003);
-        this.drawSynthCloud(ctx, cx, cy, Math.max(0.55, s * 1.1));
+        this.drawSynthCloud(ctx, cx, cy, Math.max(0.55, s * 1.1), theme);
       }
 
-      // 5. Far Jagged Synthwave Mountain Peaks with Glowing Hot-Pink Ridges!
+      // 5. Far Jagged Mountain Peaks
       const farY = h * 0.67 - (camY - 270) * 0.38;
       if (farY - 150 < h) {
         ctx.beginPath();
@@ -810,19 +984,19 @@ export class PixelRenderer {
         ctx.lineTo(w, h);
         ctx.closePath();
         const farGrad = ctx.createLinearGradient(0, farY - 140, 0, Math.max(farY, h));
-        farGrad.addColorStop(0, '#290d52');
-        farGrad.addColorStop(1, '#110526');
+        farGrad.addColorStop(0, theme.farMtnGrad[0]);
+        farGrad.addColorStop(1, theme.farMtnGrad[1]);
         ctx.fillStyle = farGrad;
         ctx.fill();
 
-        ctx.strokeStyle = 'rgba(255, 46, 151, 0.72)';
+        ctx.strokeStyle = theme.farMtnRim;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         farPts.forEach(([x, py], idx) => (idx === 0 ? ctx.moveTo(x, py) : ctx.lineTo(x, py)));
         ctx.stroke();
       }
 
-      // 6. Midground Obsidian Synth Mesas with Electric Cyan Rim Glow + Horizon Grid
+      // 6. Midground Mesas with Rim Glow + Horizon Grid
       const midY = h * 0.79 - (camY - 270) * 0.56;
       if (midY - 90 < h) {
         ctx.beginPath();
@@ -838,12 +1012,12 @@ export class PixelRenderer {
         ctx.lineTo(w, h);
         ctx.closePath();
         const midGrad = ctx.createLinearGradient(0, midY - 90, 0, Math.max(midY, h));
-        midGrad.addColorStop(0, '#190838');
-        midGrad.addColorStop(1, '#09031a');
+        midGrad.addColorStop(0, theme.midMesaGrad[0]);
+        midGrad.addColorStop(1, theme.midMesaGrad[1]);
         ctx.fillStyle = midGrad;
         ctx.fill();
 
-        ctx.strokeStyle = 'rgba(0, 245, 255, 0.55)';
+        ctx.strokeStyle = theme.midMesaRim;
         ctx.lineWidth = 1.4;
         ctx.beginPath();
         midPts.forEach(([x, py], idx) => (idx === 0 ? ctx.moveTo(x, py) : ctx.lineTo(x, py)));
@@ -856,7 +1030,7 @@ export class PixelRenderer {
         ctx.lineTo(0, h);
         ctx.closePath();
         ctx.clip();
-        ctx.strokeStyle = 'rgba(255, 46, 151, 0.16)';
+        ctx.strokeStyle = theme.midMesaGrid;
         ctx.lineWidth = 1;
         for (let gy = midY - 20; gy < h; gy += 18) {
           ctx.beginPath();
@@ -929,22 +1103,18 @@ export class PixelRenderer {
     }
   }
 
-  drawSynthCloud(ctx, x, y, scale) {
+  drawSynthCloud(ctx, x, y, scale, theme = getWorldTheme('verdant')) {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(scale, scale);
 
-    // Hot sunset rim glow along underside
-    ctx.fillStyle = 'rgba(255, 90, 165, 0.65)';
+    ctx.fillStyle = theme.cloudRim;
     ctx.beginPath();
     ctx.roundRect(-50, 7, 100, 16, 8);
     ctx.fill();
 
-    // Deep synth-violet cloud silhouette with sunset top edge
     const cg = ctx.createLinearGradient(0, -24, 0, 20);
-    cg.addColorStop(0, '#4f1866');
-    cg.addColorStop(0.65, '#2b0d47');
-    cg.addColorStop(1, '#ff59a3');
+    for (const [stop, col] of theme.cloudGrad) cg.addColorStop(stop, col);
     ctx.fillStyle = cg;
     ctx.beginPath();
     ctx.arc(-26, 4, 18, 0, Math.PI * 2);
@@ -1055,7 +1225,7 @@ export class PixelRenderer {
     drawSpanLife(Math.max(leftX, rightShoreX), rightX);
   }
 
-  drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, isSurfaceGlaze) {
+  drawInfiniteOcean(ctx, world, camX, camY, viewW, viewH, time, isSurfaceGlaze, theme = getWorldTheme('verdant')) {
     const seaY = world.seaLevelPx;
     if (seaY > camY + viewH + 40) return;
 
@@ -1074,12 +1244,8 @@ export class PixelRenderer {
 
     ctx.save();
     if (!isSurfaceGlaze) {
-      // 1. Deep Synthwave Ocean fill strictly in open water outside the island shorelines
       const og = ctx.createLinearGradient(0, seaY, 0, seaY + 180);
-      og.addColorStop(0, '#2a1259');
-      og.addColorStop(0.26, '#14245c');
-      og.addColorStop(0.68, '#0b1033');
-      og.addColorStop(1, '#070214');
+      for (const [stop, col] of theme.oceanGrad) og.addColorStop(stop, col);
 
       const drawDeepSpan = (x0, x1) => {
         if (x1 <= leftX || x0 >= rightX) return;
@@ -1088,8 +1254,7 @@ export class PixelRenderer {
         ctx.fillStyle = og;
         ctx.fillRect(sx, seaY, ex - sx, depth);
 
-        // Subtle glowing horizon water perspective lines
-        ctx.strokeStyle = 'rgba(0, 245, 255, 0.14)';
+        ctx.strokeStyle = theme.oceanPerspectiveLine;
         ctx.lineWidth = 0.7;
         for (let i = 1; i <= 7; i++) {
           const wy = seaY + i * i * 2.1;
@@ -1108,9 +1273,7 @@ export class PixelRenderer {
         if (x1 <= x0) return;
         const sandH = 2 * TILE_SIZE;
         const sandGrad = ctx.createLinearGradient(0, 38 * TILE_SIZE, 0, 56 * TILE_SIZE);
-        sandGrad.addColorStop(0, '#f5ba84');
-        sandGrad.addColorStop(0.5, '#cc7678');
-        sandGrad.addColorStop(1, '#58255c');
+        for (const [stop, col] of theme.beachGrad) sandGrad.addColorStop(stop, col);
         ctx.fillStyle = sandGrad;
         ctx.fillRect(x0, bedTopY, x1 - x0, sandH);
 
@@ -1898,11 +2061,11 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  drawProps(ctx, world, camX, camY, viewW, viewH, time) {
+  drawProps(ctx, world, camX, camY, viewW, viewH, time, theme = getWorldTheme('verdant')) {
     for (const p of world.props) {
       if (p.harvested || p.type === 'statue_liberty') continue;
       if (p.x < camX - 36 || p.x > camX + viewW + 36 || p.y < camY - 40 || p.y > camY + viewH + 40) continue;
-      this.sprites.drawProp(ctx, p, time);
+      this.sprites.drawProp(ctx, p, time, theme);
     }
   }
 
@@ -2676,6 +2839,161 @@ export class PixelRenderer {
     ctx.restore();
   }
 
+  drawDustStorm(ctx, world, lander, camX, camY, viewW, viewH, ev, time, runStats) {
+    const intensity = Math.max(0, Math.min(1, ev.intensity || 0));
+    if (intensity <= 0.01) return;
+    const S = TILE_SIZE;
+    const cols = world.cols;
+    const maskArr = this.terrainCache?.dustMaskY || this.terrainCache?.surfaceMaskY || world.surfaceY;
+    if (!maskArr) return;
+
+    const minTx = Math.floor((camX - 16) / S);
+    const maxTx = Math.ceil((camX + viewW + 16) / S);
+    const pts = [];
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      const cx = Math.max(0, Math.min(cols - 1, tx));
+      const sy = Math.min((maskArr[cx] ?? 48) * S, world.seaLevelPx);
+      pts.push([tx * S, sy]);
+      pts.push([(tx + 1) * S, sy]);
+    }
+    if (pts.length < 2) return;
+
+    const leftX = pts[0][0];
+    const rightX = pts[pts.length - 1][0];
+    const skyTopY = Math.min(camY - 40, -280);
+
+    ctx.save();
+    // Clip strictly to open atmosphere ABOVE terrain & water (never over rock, ponds, ocean, or caves!)
+    ctx.beginPath();
+    ctx.moveTo(leftX, skyTopY);
+    ctx.lineTo(rightX, skyTopY);
+    for (let i = pts.length - 1; i >= 0; i--) {
+      ctx.lineTo(pts[i][0], pts[i][1]);
+    }
+    ctx.closePath();
+    ctx.clip();
+
+    // Thick dusty haze fading out toward high space (-260 .. 40)
+    const hazeGrad = ctx.createLinearGradient(0, -260, 0, 52 * TILE_SIZE);
+    hazeGrad.addColorStop(0, 'rgba(180, 108, 66, 0)');
+    hazeGrad.addColorStop(0.28, `rgba(176, 102, 62, ${(0.72 * intensity).toFixed(3)})`);
+    hazeGrad.addColorStop(0.72, `rgba(148, 78, 46, ${(0.91 * intensity).toFixed(3)})`);
+    hazeGrad.addColorStop(1, `rgba(110, 56, 36, ${(0.95 * intensity).toFixed(3)})`);
+    ctx.fillStyle = hazeGrad;
+    ctx.fillRect(leftX, Math.max(skyTopY, -260), rightX - leftX, (world.heightPx || 1000) + 300);
+
+    // Zoom-independent world-space blowing dust sheets (fixed tileSpan so zooming never shifts them!)
+    const dir = ev.dir || 1;
+    const speed = 155 * dir;
+    const tileSpan = 420;
+    const shift = time * speed;
+    const firstTile = Math.floor((leftX - shift) / tileSpan) * tileSpan;
+    const lastTile = rightX - shift + tileSpan;
+    ctx.fillStyle = `rgba(235, 174, 122, ${(0.28 * intensity).toFixed(3)})`;
+    const localStreaks = [
+      [20, -40, 120, 14],
+      [180, 35, 150, 18],
+      [75, 110, 110, 12],
+      [260, 175, 140, 16],
+      [40, 245, 165, 20],
+      [220, 310, 130, 14],
+      [110, 365, 145, 16]
+    ];
+    for (let tx0 = firstTile; tx0 <= lastTile; tx0 += tileSpan) {
+      for (let k = 0; k < localStreaks.length; k++) {
+        const [ox, sy, w, h] = localStreaks[k];
+        const sx = tx0 + ox + shift;
+        ctx.beginPath();
+        ctx.roundRect(sx, sy, w, h, h * 0.5);
+        ctx.fill();
+      }
+    }
+
+    // Soft visibility glow around the lander so nearby piloting stays readable
+    if (lander && !lander.crashed) {
+      const hasLight = (runStats?.lightLevel || 0) > 0 || Boolean(runStats?.perks?.floodlight);
+      const visR = hasLight ? 56 : 36;
+      const lg = ctx.createRadialGradient(lander.x, lander.y, 4, lander.x, lander.y, visR);
+      lg.addColorStop(0, `rgba(255, 224, 185, ${(0.24 * intensity).toFixed(3)})`);
+      lg.addColorStop(1, 'rgba(255, 224, 185, 0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(lander.x, lander.y, visR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  drawRealityFracturePortal(ctx, ev, time) {
+    const r = ev.portalRadius || 0;
+    if (r <= 1) return;
+    const cx = ev.portalX;
+    const cy = ev.portalY;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Outer dimensional aura
+    const aura = ctx.createRadialGradient(0, 0, r * 0.25, 0, 0, r * 1.65);
+    aura.addColorStop(0, 'rgba(10, 4, 28, 0.92)');
+    aura.addColorStop(0.55, 'rgba(168, 85, 247, 0.55)');
+    aura.addColorStop(0.82, 'rgba(163, 255, 71, 0.32)');
+    aura.addColorStop(1, 'rgba(0, 245, 255, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.65, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Swirling dark-void rift core
+    const core = ctx.createRadialGradient(0, 0, 1, 0, 0, r * 0.92);
+    core.addColorStop(0, '#ffffff');
+    core.addColorStop(0.28, '#00f5ff');
+    core.addColorStop(0.68, '#3b0764');
+    core.addColorStop(1, '#04010d');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.88, r * 1.05, Math.sin(time * 2.5) * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Counter-rotating neon vortex rings
+    ctx.save();
+    ctx.rotate(time * 3.8);
+    ctx.strokeStyle = '#ff2e97';
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([r * 0.45, r * 0.22]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.rotate(-time * 5.2);
+    ctx.strokeStyle = '#a3ff47';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([r * 0.35, r * 0.25]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Jagged reality-fracture lightning arcs radiating around the rim
+    ctx.strokeStyle = '#00f5ff';
+    ctx.lineWidth = 1.2;
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2 + time * 1.8;
+      const r1 = r * 0.82;
+      const r2 = r * (1.2 + Math.sin(time * 18 + k * 2.1) * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      ctx.lineTo(Math.cos(a + 0.14) * ((r1 + r2) * 0.5), Math.sin(a + 0.14) * ((r1 + r2) * 0.5));
+      ctx.lineTo(Math.cos(a - 0.06) * r2, Math.sin(a - 0.06) * r2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
   drawMeteors(ctx, meteors) {
     for (let i = 0; i < meteors.length; i++) {
       const m = meteors[i];
@@ -2801,22 +3119,286 @@ export class PixelRenderer {
     }
   }
 
-  drawCaveLighting(ctx, cssW, cssH, lander, camX, camY, worldToCss, caveBlend, runStats, world, time, state = null) {
+  getSurfaceProfilePts(world, camX, viewW, yOffsetPx = 0) {
+    const S = TILE_SIZE;
+    const cols = world.cols;
+    const maskArr = this.terrainCache?.surfaceMaskY || world.surfaceY;
+    const minTx = Math.floor((camX - 16) / S);
+    const maxTx = Math.ceil((camX + viewW + 16) / S);
+    const pts = [];
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      const cx = Math.max(0, Math.min(cols - 1, tx));
+      const sy = (maskArr[cx] ?? 48) * S + yOffsetPx;
+      pts.push([tx * S, sy]);
+      pts.push([(tx + 1) * S, sy]);
+    }
+    return pts;
+  }
+
+  drawUndergroundParallax(ctx, cssW, cssH, world, camX, camY, viewW, viewH, worldToCss, time, theme) {
+    const pts = this.getSurfaceProfilePts(world, camX, viewW, 2);
+    if (pts.length < 2) return;
+
+    const cbctx = this.cbctx;
+    const cw = this.caveBgCanvas.width;
+    const ch = this.caveBgCanvas.height;
+    const ratio = cw / cssW;
+
+    const leftX = pts[0][0];
+    const rightX = pts[pts.length - 1][0];
+    const topY = camY - 30;
+    const botY = camY + viewH + 40;
+
+    const cp = theme.caveParallax || {
+      void: '#050817',
+      farPillar: '#1f4166',
+      midWall: '#14233d',
+      rim: 'rgba(105, 130, 158, 0.58)',
+      floor: '#0b1c26'
+    };
+
+    cbctx.clearRect(0, 0, cw, ch);
+    cbctx.save();
+    cbctx.scale(worldToCss * ratio, worldToCss * ratio);
+    cbctx.translate(-camX, -camY);
+
+    // 1. Deepest cavern void
+    cbctx.fillStyle = cp.void;
+    cbctx.fillRect(leftX, topY, rightX - leftX, botY - topY);
+
+    // Anchor parallax strictly to camera CENTER (not top-left camX/camY) so zooming never shifts the backdrop!
+    const camCenterX = camX + viewW * 0.5;
+    const camCenterY = camY + viewH * 0.5;
+    const lips = this.terrainCache?.sinkholeLips;
+    const lowestLipY = lips && lips.length > 0
+      ? Math.max(...lips.map((lp) => lp.y))
+      : 48 * TILE_SIZE;
+    const refCamY = lowestLipY + 160;
+
+    // 2. Far parallax layer (0.22x H, 0.30x V): distant vertical jagged rock pillars & lower crags
+    const farSpan = 190;
+    const farShiftX = camCenterX * 0.78;
+    const farShiftY = (camCenterY - refCamY) * 0.70;
+    const firstFar = Math.floor((leftX - farShiftX) / farSpan) * farSpan;
+    const lastFar = rightX - farShiftX + farSpan;
+    const farBaseY = lowestLipY + 18 * TILE_SIZE + farShiftY;
+    cbctx.fillStyle = cp.farPillar;
+    for (let px = firstFar; px <= lastFar; px += farSpan) {
+      const wx = px + farShiftX;
+      const pw = 22 + Math.abs(Math.sin(px * 0.017)) * 18;
+      cbctx.beginPath();
+      cbctx.moveTo(wx - pw * 0.7, botY);
+      cbctx.lineTo(wx - pw * 0.5, farBaseY - 40);
+      cbctx.lineTo(wx - pw * 0.85, farBaseY - 95);
+      cbctx.lineTo(wx - pw * 0.45, topY);
+      cbctx.lineTo(wx + pw * 0.55, topY);
+      cbctx.lineTo(wx + pw * 0.8, farBaseY - 85);
+      cbctx.lineTo(wx + pw * 0.45, farBaseY - 35);
+      cbctx.lineTo(wx + pw * 0.75, botY);
+      cbctx.closePath();
+      cbctx.fill();
+
+      const rx = wx + farSpan * 0.5;
+      cbctx.beginPath();
+      cbctx.moveTo(rx - 52, botY);
+      cbctx.lineTo(rx - 30, farBaseY + 12);
+      cbctx.lineTo(rx - 12, farBaseY - 18);
+      cbctx.lineTo(rx + 6, farBaseY + 4);
+      cbctx.lineTo(rx + 26, farBaseY - 10);
+      cbctx.lineTo(rx + 48, botY);
+      cbctx.closePath();
+      cbctx.fill();
+    }
+
+    // 3. Midground vaulted cavern wall meeting the lowest cave entrance (0.42x H, 0.48x V)
+    const midSpan = 240;
+    const midShiftX = camCenterX * 0.58;
+    const midShiftY = (camCenterY - refCamY) * 0.52;
+    const firstMid = Math.floor((leftX - midShiftX) / midSpan) * midSpan;
+    const lastMid = rightX - midShiftX + midSpan;
+    const archCeilY = lowestLipY + midShiftY;
+    const archFloorY = lowestLipY + 26 * TILE_SIZE + midShiftY;
+
+    cbctx.fillStyle = cp.midWall;
+    cbctx.fillRect(leftX, topY, rightX - leftX, Math.max(0, archCeilY - topY));
+    cbctx.fillRect(leftX, archFloorY, rightX - leftX, Math.max(0, botY - archFloorY));
+
+    for (let px = firstMid; px <= lastMid; px += midSpan) {
+      const wx = px + midShiftX;
+      const j1 = Math.sin(px * 0.031) * 10;
+      const j2 = Math.cos(px * 0.047) * 8;
+      cbctx.fillStyle = cp.midWall;
+      cbctx.beginPath();
+      cbctx.moveTo(wx - 42, archCeilY - 6);
+      cbctx.lineTo(wx - 28 + j1, archCeilY + 26);
+      cbctx.lineTo(wx - 36 + j2, archCeilY + 74);
+      cbctx.lineTo(wx - 24 - j1, archCeilY + 126);
+      cbctx.lineTo(wx - 34, archFloorY - 28);
+      cbctx.lineTo(wx - 54, archFloorY + 6);
+      cbctx.lineTo(wx + 52, archFloorY + 6);
+      cbctx.lineTo(wx + 32, archFloorY - 34);
+      cbctx.lineTo(wx + 38 - j2, archCeilY + 118);
+      cbctx.lineTo(wx + 26 + j1, archCeilY + 68);
+      cbctx.lineTo(wx + 36, archCeilY + 22);
+      cbctx.lineTo(wx + 44, archCeilY - 6);
+      cbctx.closePath();
+      cbctx.fill();
+
+      cbctx.strokeStyle = cp.rim;
+      cbctx.lineWidth = 1.6;
+      cbctx.beginPath();
+      cbctx.moveTo(wx + 44, archCeilY - 4);
+      cbctx.lineTo(wx + 36, archCeilY + 22);
+      cbctx.lineTo(wx + 26 + j1, archCeilY + 68);
+      cbctx.lineTo(wx + 38 - j2, archCeilY + 118);
+      cbctx.lineTo(wx + 32, archFloorY - 34);
+      cbctx.lineTo(wx + 52, archFloorY + 2);
+      cbctx.stroke();
+
+      const sx = wx + midSpan * 0.5;
+      cbctx.fillStyle = cp.midWall;
+      cbctx.beginPath();
+      cbctx.moveTo(sx - 28, archFloorY + 6);
+      cbctx.lineTo(sx - 18, archFloorY - 32 + j2);
+      cbctx.lineTo(sx - 4, archFloorY - 44 + j1);
+      cbctx.lineTo(sx + 10, archFloorY - 24);
+      cbctx.lineTo(sx + 24, archFloorY + 6);
+      cbctx.closePath();
+      cbctx.fill();
+
+      cbctx.strokeStyle = cp.rim;
+      cbctx.lineWidth = 1.3;
+      cbctx.beginPath();
+      cbctx.moveTo(sx - 28, archFloorY + 2);
+      cbctx.lineTo(sx - 18, archFloorY - 32 + j2);
+      cbctx.lineTo(sx - 4, archFloorY - 44 + j1);
+      cbctx.stroke();
+    }
+
+    // 4. Foreground jagged cavern floor ridge (0.60x H, 0.62x V)
+    const fgSpan = 96;
+    const fgShiftX = camCenterX * 0.40;
+    const fgShiftY = (camCenterY - refCamY) * 0.38;
+    const firstFg = Math.floor((leftX - fgShiftX) / fgSpan) * fgSpan;
+    const lastFg = rightX - fgShiftX + fgSpan;
+    const fgBaseY = lowestLipY + 34 * TILE_SIZE + fgShiftY;
+    cbctx.fillStyle = cp.floor;
+    cbctx.beginPath();
+    cbctx.moveTo(leftX, botY);
+    for (let px = firstFg; px <= lastFg; px += fgSpan * 0.5) {
+      const wx = px + fgShiftX;
+      const bump = Math.sin(px * 0.043) * 14 + Math.cos(px * 0.091) * 7;
+      cbctx.lineTo(wx, fgBaseY + bump);
+    }
+    cbctx.lineTo(rightX, botY);
+    cbctx.closePath();
+    cbctx.fill();
+
+    // 5. Erase everything strictly above the exact stepped terrain surface (solid dark cavern right up to the back lip!)
+    cbctx.globalCompositeOperation = 'destination-out';
+    cbctx.fillStyle = '#ffffff';
+    cbctx.beginPath();
+    cbctx.moveTo(leftX, topY);
+    for (let i = 0; i < pts.length; i++) {
+      cbctx.lineTo(pts[i][0], pts[i][1]);
+    }
+    cbctx.lineTo(rightX, topY);
+    cbctx.closePath();
+    cbctx.fill();
+
+    cbctx.restore();
+
+    // Composite underground parallax onto main world-space canvas
+    ctx.drawImage(this.caveBgCanvas, camX, camY, viewW, viewH);
+
+    // 6. Draw darkened, faded "back-of-the-hole" terrain surface lip across each sinkhole entrance!
+    if (lips && lips.length > 0) {
+      ctx.save();
+      for (let i = 0; i < lips.length; i++) {
+        const lip = lips[i];
+        if (lip.x + lip.w < leftX || lip.x > rightX) continue;
+        // Same 4-layer turf cap structure as foreground terrain, darkened & softened so it reads as the far rim
+        ctx.fillStyle = theme.turfCap.shadow;
+        ctx.fillRect(lip.x - 0.5, lip.y + 3.0, lip.w + 1.0, 2.8);
+        ctx.fillStyle = theme.turfCap.deep;
+        ctx.fillRect(lip.x - 0.5, lip.y + 1.8, lip.w + 1.0, 2.2);
+        ctx.fillStyle = theme.turfCap.mid;
+        ctx.fillRect(lip.x - 0.5, lip.y + 0.0, lip.w + 1.0, 2.2);
+        ctx.fillStyle = theme.turfCap.hi;
+        ctx.fillRect(lip.x, lip.y - 0.2, lip.w, 0.9);
+        // Darken & mute the back-lip turf so it sits cleanly behind the bright foreground cliffs
+        ctx.fillStyle = 'rgba(7, 3, 18, 0.48)';
+        ctx.fillRect(lip.x - 0.6, lip.y - 0.4, lip.w + 1.2, 6.2);
+      }
+      ctx.restore();
+    }
+  }
+
+  drawCaveLighting(ctx, cssW, cssH, lander, camX, camY, viewW, viewH, worldToCss, surfaceLinePx, runStats, world, time, state = null) {
     const lctx = this.lctx;
     const lw = this.lightCanvas.width;
     const lh = this.lightCanvas.height;
     const ratio = lw / cssW;
 
     lctx.clearRect(0, 0, lw, lh);
-    // Deep pitch-dark caves by default so upgrading Cave Floodlight feels essential!
+    // Dynamic terrain-hugging underground darkness that fades smoothly below world.surfaceY regardless of zoom!
     const hasFloodlight = (runStats.lightLevel || 0) > 0 || Boolean(runStats.perks.floodlight);
-    const darkness = caveBlend * (hasFloodlight ? 0.86 : 0.96);
-    lctx.fillStyle = `rgba(4, 1, 14, ${darkness.toFixed(3)})`;
-    lctx.fillRect(0, 0, lw, lh);
+    const darkness = hasFloodlight ? 0.86 : 0.96;
 
     lctx.save();
     lctx.scale(worldToCss * ratio, worldToCss * ratio);
     lctx.translate(-camX, -camY);
+
+    const botY = camY + (lh / (worldToCss * ratio)) + 40;
+    const pts = world?.surfaceY ? this.getSurfaceProfilePts(world, camX, viewW, 1.8 * TILE_SIZE) : null;
+
+    if (pts && pts.length >= 2) {
+      const BANDS = 10;
+      const BAND_H = 14;
+      for (let k = 0; k < BANDS; k++) {
+        const y0 = k * BAND_H;
+        const y1 = (k + 1) * BAND_H;
+        const alpha = darkness * ((k + 0.5) / BANDS);
+        lctx.fillStyle = `rgba(4, 1, 14, ${alpha.toFixed(3)})`;
+        lctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          if (i === 0) lctx.moveTo(pts[i][0], pts[i][1] + y0);
+          else lctx.lineTo(pts[i][0], pts[i][1] + y0);
+        }
+        for (let i = pts.length - 1; i >= 0; i--) {
+          lctx.lineTo(pts[i][0], pts[i][1] + y1);
+        }
+        lctx.closePath();
+        lctx.fill();
+      }
+
+      const fullOffset = BANDS * BAND_H;
+      lctx.fillStyle = `rgba(4, 1, 14, ${darkness.toFixed(3)})`;
+      lctx.beginPath();
+      lctx.moveTo(pts[0][0], botY);
+      for (let i = 0; i < pts.length; i++) {
+        lctx.lineTo(pts[i][0], pts[i][1] + fullOffset);
+      }
+      lctx.lineTo(pts[pts.length - 1][0], botY);
+      lctx.closePath();
+      lctx.fill();
+    } else {
+      const fadeTopY = surfaceLinePx;
+      const fadeBotY = surfaceLinePx + 150;
+      const leftX = camX - 20;
+      const spanW = (lw / (worldToCss * ratio)) + 40;
+      const fadeGrad = lctx.createLinearGradient(0, fadeTopY, 0, fadeBotY);
+      fadeGrad.addColorStop(0, 'rgba(4, 1, 14, 0)');
+      fadeGrad.addColorStop(1, `rgba(4, 1, 14, ${darkness.toFixed(3)})`);
+      lctx.fillStyle = fadeGrad;
+      lctx.fillRect(leftX, fadeTopY, spanW, fadeBotY - fadeTopY);
+
+      if (botY > fadeBotY) {
+        lctx.fillStyle = `rgba(4, 1, 14, ${darkness.toFixed(3)})`;
+        lctx.fillRect(leftX, fadeBotY, spanW, botY - fadeBotY);
+      }
+    }
+
     lctx.globalCompositeOperation = 'destination-out';
 
     if (!hasFloodlight) {
@@ -3057,6 +3639,11 @@ export class PixelRenderer {
 
   drawVectorHUD(ctx, w, h, state, camX, camY, worldToCss) {
     const { lander, activeMission, world, time, runStats, camera, meteorStorm } = state;
+    const theme = getWorldTheme(state.worldThemeId);
+    if (world && (!this.terrainCache || this.terrainCache.themeId !== theme.id)) {
+      this.bakeWorldTerrain(world, theme.id);
+    }
+
     const zoom = camera.zoom || 1.0;
 
     const hudScale = Math.max(1.0, Math.min(1.65, Math.min(w, h) / 680));
@@ -3371,6 +3958,247 @@ export class PixelRenderer {
     ctx.roundRect(x, y, w, h, h * 0.5);
     ctx.stroke();
     ctx.restore();
+  }
+
+  drawAtomicBlasts(ctx, blasts, time) {
+    for (const b of blasts) {
+      const t = b.t;
+      const dur = b.duration || 6.0;
+      if (t < 0 || t >= dur) continue;
+
+      const fade = t > dur - 1.8 ? Math.max(0, (dur - t) / 1.8) : 1;
+      const heat = Math.max(0, 1 - t / 4.2); // 1 = incandescent white/gold, 0 = smoldering ash/crimson
+      const riseP = Math.min(1, t / 3.2);
+      const rise = 1 - Math.pow(1 - riseP, 3);
+      const stemH = 14 + rise * 128;
+      const capY = b.y - stemH;
+
+      const capP = Math.min(1, Math.max(0, (t - 0.08) / 2.6));
+      const capEase = 1 - Math.pow(1 - capP, 3);
+      const capRx = 18 + capEase * 74;
+      const capRy = 14 + capEase * 38;
+      const s = b.seed || 0;
+
+      ctx.save();
+      ctx.globalAlpha = fade;
+
+      // 1. Ambient nuclear thermal bloom behind the cloud
+      const glowR = Math.max(capRx * 2.1, 68 + rise * 110);
+      const glow = ctx.createRadialGradient(b.x, capY + capRy * 0.35, 4, b.x, capY + capRy * 0.35, glowR);
+      glow.addColorStop(0, `rgba(255, 220, 120, ${(0.42 * heat + 0.1).toFixed(3)})`);
+      glow.addColorStop(0.45, `rgba(255, 92, 34, ${(0.28 * heat + 0.08).toFixed(3)})`);
+      glow.addColorStop(1, 'rgba(180, 20, 40, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(b.x, capY + capRy * 0.35, glowR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2. Supersonic expanding shockwave dome & ring (0..1.7s)
+      if (t < 1.7) {
+        const sp = t / 1.7;
+        const sr = 14 + (1 - Math.pow(1 - sp, 2.4)) * 320;
+        const sa = Math.pow(1 - sp, 1.5);
+
+        const domeGrad = ctx.createRadialGradient(b.x, b.y, sr * 0.62, b.x, b.y, sr);
+        domeGrad.addColorStop(0, 'rgba(255, 245, 210, 0)');
+        domeGrad.addColorStop(0.84, `rgba(255, 220, 150, ${(sa * 0.16).toFixed(3)})`);
+        domeGrad.addColorStop(1, `rgba(255, 250, 235, ${(sa * 0.55).toFixed(3)})`);
+        ctx.fillStyle = domeGrad;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, sr, Math.PI, Math.PI * 2);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(255, 248, 220, ${(sa * 0.85).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.2, 4.5 * (1 - sp));
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, sr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 3. Expanding ground dust-skirt billowing horizontally along ground zero
+      const skirtSpread = 16 + Math.min(1, t / 2.8) * 112;
+      const skirtAlpha = Math.max(0, 1 - t / 5.4);
+      if (skirtAlpha > 0.02) {
+        for (let i = -5; i <= 5; i++) {
+          const frac = i / 5;
+          const px = b.x + frac * skirtSpread + Math.sin(time * 2.2 + i * 1.7 + s) * 3;
+          const py = b.y - 3 - (1 - Math.abs(frac)) * (8 + rise * 6);
+          const pr = (8 + (1 - Math.abs(frac) * 0.45) * 11) * (0.65 + rise * 0.5);
+          ctx.fillStyle = `rgba(74, 44, 66, ${(skirtAlpha * 0.72).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, pr, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (heat > 0.12) {
+            ctx.fillStyle = `rgba(255, 138, 56, ${(skirtAlpha * heat * 0.52).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(px, py - pr * 0.18, pr * 0.62, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // 4. Rising smoky stem column + glowing plasma core
+      const baseHalfW = 15 + rise * 14;
+      const neckHalfW = 8 + rise * 8;
+      const topFlareW = 13 + capEase * 18;
+
+      // Outer dark ash stem silhouette
+      const stemGrad = ctx.createLinearGradient(b.x, b.y, b.x, capY);
+      stemGrad.addColorStop(0, '#3a1e36');
+      stemGrad.addColorStop(0.55, '#592c49');
+      stemGrad.addColorStop(1, '#7a3548');
+      ctx.fillStyle = stemGrad;
+      ctx.beginPath();
+      ctx.moveTo(b.x - baseHalfW, b.y + 3);
+      ctx.quadraticCurveTo(b.x - neckHalfW * 0.9, b.y - stemH * 0.48, b.x - topFlareW, capY + capRy * 0.35);
+      ctx.lineTo(b.x + topFlareW, capY + capRy * 0.35);
+      ctx.quadraticCurveTo(b.x + neckHalfW * 0.9, b.y - stemH * 0.48, b.x + baseHalfW, b.y + 3);
+      ctx.closePath();
+      ctx.fill();
+
+      // Turbulent smoke puffs rolling up along the stem edges
+      const stemPuffs = 8;
+      for (let i = 0; i < stemPuffs; i++) {
+        const pf = (i + ((time * 0.55) % 1)) / stemPuffs;
+        const py = b.y - pf * stemH * 0.88;
+        const halfW = baseHalfW * (1 - pf) + neckHalfW * pf;
+        const side = i % 2 === 0 ? -1 : 1;
+        const wob = Math.sin(time * 3.1 + i * 2.1 + s) * 2.5;
+        const r = 6.5 + Math.sin(pf * Math.PI) * 7.5 + rise * 4;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(66, 34, 58, 0.85)' : 'rgba(98, 46, 68, 0.8)';
+        ctx.beginPath();
+        ctx.arc(b.x + side * (halfW * 0.72) + wob, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Inner incandescent plasma spine inside the stem
+      const coreHalfW = neckHalfW * (0.48 + heat * 0.38);
+      const coreGrad = ctx.createLinearGradient(b.x, b.y, b.x, capY);
+      coreGrad.addColorStop(0, `rgba(255, 110, 38, ${(0.4 + heat * 0.55).toFixed(3)})`);
+      coreGrad.addColorStop(0.55, `rgba(255, 200, 72, ${(0.35 + heat * 0.65).toFixed(3)})`);
+      coreGrad.addColorStop(1, `rgba(255, 252, 205, ${(0.25 + heat * 0.75).toFixed(3)})`);
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.moveTo(b.x - coreHalfW * 1.4, b.y + 1);
+      ctx.quadraticCurveTo(b.x - coreHalfW * 0.65, b.y - stemH * 0.5, b.x - coreHalfW * 1.25, capY + capRy * 0.35);
+      ctx.lineTo(b.x + coreHalfW * 1.25, capY + capRy * 0.35);
+      ctx.quadraticCurveTo(b.x + coreHalfW * 0.65, b.y - stemH * 0.5, b.x + coreHalfW * 1.4, b.y + 1);
+      ctx.closePath();
+      ctx.fill();
+
+      // 5. Condensation Wilson / Mach vapor ring around mid-stem (0.38..3.8s)
+      if (t > 0.38 && t < 3.8) {
+        const mp = (t - 0.38) / 3.42;
+        const ma = Math.sin(mp * Math.PI) * 0.62;
+        const ringY = b.y - stemH * (0.46 + mp * 0.14);
+        const ringRx = neckHalfW * 2.1 + mp * 44;
+        const ringRy = 4.5 + mp * 5.5;
+        ctx.strokeStyle = `rgba(255, 238, 224, ${ma.toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.2, 4.2 * (1 - mp * 0.6));
+        ctx.beginPath();
+        ctx.ellipse(b.x, ringY, ringRx, ringRy, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 6. Towering Billowing Toroidal Mushroom Cap
+      // 6a. Outer dark ash-violet smoke crown
+      const capLobes = 11;
+      for (let i = 0; i < capLobes; i++) {
+        const ang = Math.PI + (i / (capLobes - 1)) * Math.PI; // upper semicircle
+        const churn = Math.sin(time * 2.4 + i * 1.6 + s) * 3.2;
+        const lx = b.x + Math.cos(ang) * (capRx * 0.78) + churn * 0.5;
+        const ly = capY + Math.sin(ang) * (capRy * 0.68) + churn * 0.35;
+        const lr = capRy * (0.48 + (i % 3) * 0.08);
+        ctx.fillStyle = i % 2 === 0 ? '#3e1e38' : '#582946';
+        ctx.beginPath();
+        ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Curled smoky underside rolls left & right
+      for (const side of [-1, 1]) {
+        const ux = b.x + side * capRx * 0.66;
+        const uy = capY + capRy * 0.24;
+        ctx.fillStyle = '#47213d';
+        ctx.beginPath();
+        ctx.arc(ux, uy, capRy * 0.52, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 6b. Fiery crimson & hot orange billowing mid-lobes
+      for (let i = 0; i < 9; i++) {
+        const ang = Math.PI * 0.92 + (i / 8) * Math.PI * 1.16;
+        const churn = Math.cos(time * 3.0 + i * 1.9 + s) * 2.6;
+        const lx = b.x + Math.cos(ang) * (capRx * 0.62) + churn * 0.4;
+        const ly = capY + Math.sin(ang) * (capRy * 0.5) + capRy * 0.06;
+        const lr = capRy * (0.4 + (i % 2) * 0.1);
+        ctx.fillStyle = heat > 0.35
+          ? (i % 2 === 0 ? '#ff542e' : '#ff8c24')
+          : (i % 2 === 0 ? '#b82e3f' : '#e05a2b');
+        ctx.beginPath();
+        ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 6c. Glowing golden-yellow & white-hot inner toroidal fireball
+      const innerGrad = ctx.createRadialGradient(b.x, capY + capRy * 0.05, 2, b.x, capY, capRx * 0.74);
+      innerGrad.addColorStop(0, `rgba(255, 255, 232, ${(0.35 + heat * 0.65).toFixed(3)})`);
+      innerGrad.addColorStop(0.45, `rgba(255, 214, 76, ${(0.3 + heat * 0.68).toFixed(3)})`);
+      innerGrad.addColorStop(0.82, `rgba(255, 108, 34, ${(0.22 + heat * 0.55).toFixed(3)})`);
+      innerGrad.addColorStop(1, 'rgba(220, 48, 48, 0)');
+      ctx.fillStyle = innerGrad;
+      ctx.beginPath();
+      ctx.ellipse(b.x, capY, capRx * 0.78, capRy * 0.68, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Hot luminous underside rim where stem feeds into the cap
+      const underGrad = ctx.createRadialGradient(b.x, capY + capRy * 0.32, 2, b.x, capY + capRy * 0.32, capRx * 0.52);
+      underGrad.addColorStop(0, `rgba(255, 250, 190, ${(0.3 + heat * 0.65).toFixed(3)})`);
+      underGrad.addColorStop(1, 'rgba(255, 120, 32, 0)');
+      ctx.fillStyle = underGrad;
+      ctx.beginPath();
+      ctx.ellipse(b.x, capY + capRy * 0.32, capRx * 0.52, capRy * 0.28, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 7. Initial blinding fireball sphere at ground zero (0..1.1s)
+      if (t < 1.1) {
+        const fp = t / 1.1;
+        const fr = 14 + (1 - Math.pow(1 - fp, 2.5)) * 46;
+        const fa = Math.pow(1 - fp, 1.3);
+        const fb = ctx.createRadialGradient(b.x, b.y - fr * 0.35, 2, b.x, b.y - fr * 0.35, fr);
+        fb.addColorStop(0, `rgba(255, 255, 255, ${fa.toFixed(3)})`);
+        fb.addColorStop(0.55, `rgba(255, 238, 120, ${(fa * 0.85).toFixed(3)})`);
+        fb.addColorStop(1, 'rgba(255, 110, 30, 0)');
+        ctx.fillStyle = fb;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y - fr * 0.35, fr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  drawAtomicFlash(ctx, cssW, cssH, blasts, camX, camY, worldToCss) {
+    for (const b of blasts) {
+      if (b.t >= 1.25) continue;
+      const a = b.t < 0.14
+        ? 0.96
+        : Math.max(0, 0.96 * Math.pow(1 - (b.t - 0.14) / 1.11, 1.9));
+      if (a <= 0.01) continue;
+
+      const sx = (b.x - camX) * worldToCss;
+      const sy = (b.y - camY) * worldToCss;
+      const maxR = Math.hypot(cssW, cssH) * 1.1;
+      const fg = ctx.createRadialGradient(sx, sy, 8, sx, sy, maxR);
+      fg.addColorStop(0, `rgba(255, 255, 250, ${a.toFixed(3)})`);
+      fg.addColorStop(0.38, `rgba(255, 232, 130, ${(a * 0.82).toFixed(3)})`);
+      fg.addColorStop(0.75, `rgba(255, 124, 42, ${(a * 0.55).toFixed(3)})`);
+      fg.addColorStop(1, `rgba(190, 42, 28, ${(a * 0.32).toFixed(3)})`);
+      ctx.fillStyle = fg;
+      ctx.fillRect(0, 0, cssW, cssH);
+    }
   }
 
   drawHudText(ctx, text, x, y, color, align = 'left', size = 11) {

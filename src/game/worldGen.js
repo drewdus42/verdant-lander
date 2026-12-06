@@ -198,6 +198,32 @@ export function generateSector(sectorNum, seedInput) {
     surfaceY[baseX + baseHalf + d] = Math.round(baseY * (1 - t) + surfaceY[baseX + baseHalf + d] * t);
   }
 
+  // Pick sinkhole locations early and flatten a level horizontal lip around each cave entrance
+  const inlandMin = beachEnd + 4;
+  const interiorSpan = cols - inlandMin * 2; // Safe inland span between left & right beaches
+  const sinkholeXs = [
+    Math.floor(inlandMin + interiorSpan * (0.08 + rand() * 0.22)),
+    Math.floor(inlandMin + interiorSpan * (0.70 + rand() * 0.22)),
+    Math.floor(inlandMin + interiorSpan * (0.34 + rand() * 0.32))
+  ].map((sx) => {
+    // Never place a sinkhole mouth on top of central Home Base plateau
+    if (Math.abs(sx - baseX) < 20) return sx < baseX ? baseX - 22 : baseX + 22;
+    return Math.max(inlandMin + 10, Math.min(cols - 1 - inlandMin - 10, sx));
+  });
+  for (const sx of sinkholeXs) {
+    const lipY = Math.max(26, Math.min(SEA_LEVEL_TILE - 4, surfaceY[sx]));
+    for (let x = sx - 9; x <= sx + 9; x++) {
+      if (x >= inlandMin && x < cols - inlandMin) surfaceY[x] = lipY;
+    }
+    for (let d = 1; d <= 3; d++) {
+      const t = d / 4;
+      const lx = sx - 9 - d;
+      const rx = sx + 9 + d;
+      if (lx >= inlandMin) surfaceY[lx] = Math.round(lipY * (1 - t) + surfaceY[lx] * t);
+      if (rx < cols - inlandMin) surfaceY[rx] = Math.round(lipY * (1 - t) + surfaceY[rx] * t);
+    }
+  }
+
   // Fill terrain: thin sandy beach cap (1/3 depth = 2 tiles!), surface rock inland, cave rock below
   const BEACH_DEPTH = 2;
   for (let x = 0; x < cols; x++) {
@@ -278,18 +304,6 @@ export function generateSector(sectorNum, seedInput) {
   }
 
   // 2. Design Underground Crystal Cavern Network (spread horizontally & progressively deeper per sector!)
-  const inlandMin = beachEnd + 4;
-  const interiorSpan = cols - inlandMin * 2; // Safe inland span between left & right beaches
-  const sinkholeXs = [
-    Math.floor(inlandMin + interiorSpan * (0.08 + rand() * 0.22)),
-    Math.floor(inlandMin + interiorSpan * (0.70 + rand() * 0.22)),
-    Math.floor(inlandMin + interiorSpan * (0.34 + rand() * 0.32))
-  ].map((sx) => {
-    // Never place a sinkhole mouth on top of central Home Base plateau
-    if (Math.abs(sx - baseX) < 18) return sx < baseX ? baseX - 20 : baseX + 20;
-    return Math.max(inlandMin, Math.min(cols - 1 - inlandMin, sx));
-  });
-
   const maxChamberY = rows - 18;
   const clampCaveY = (y) => Math.max(72, Math.min(maxChamberY, Math.round(y)));
 
@@ -370,13 +384,16 @@ export function generateSector(sectorNum, seedInput) {
     ch.ry = Math.max(8, Math.round(ch.ry * (0.82 + rand() * 0.42)));
   }
 
-  // Carve sinkhole shafts down to upper chambers
+  // Carve sinkhole shafts: drop VERTICALLY straight down 16 tiles through the flattened lip (zero mouth overhangs!),
+  // then angle smoothly into the upper cavern chamber.
   const shafts = [];
   for (let i = 0; i < sinkholeXs.length; i++) {
     const sx = sinkholeXs[i];
     const sy = surfaceY[sx];
     const targetChamber = i === 0 ? chambers[0] : i === 1 ? chambers[3] : chambers[1];
-    carveTunnel(sx, sy - 4, targetChamber.x, targetChamber.y, 5.8, 5.2);
+    const neckY = Math.min(targetChamber.y - 4, sy + 16);
+    carveTunnel(sx, sy - 6, sx, neckY, 5.4, 5.2);
+    carveTunnel(sx, neckY, targetChamber.x, targetChamber.y, 5.6, 5.2);
     shafts.push({ x: sx, topY: sy, bottomX: targetChamber.x, bottomY: targetChamber.y });
   }
 
@@ -522,19 +539,19 @@ export function generateSector(sectorNum, seedInput) {
   // Pad 0: Home Base Pad
   flattenAndPlacePad(baseX, baseY, 9, false, true, 'BASE');
 
-  // Surface Outpost Pads — spread progressively farther horizontally in higher sectors, safely inland of the beaches!
+  // Surface Outpost Pads — always 2 surface outposts + BASE (3 surface total) + 3 cave pads = 6 pads evenly distributed!
   const inlandLo = inlandMin;
   const inlandHi = cols - 1 - inlandMin;
+  const usableSpan = Math.max(40, inlandHi - inlandLo);
   const clampPadX = (x) => Math.max(inlandLo, Math.min(inlandHi, Math.round(x)));
-  // Hard floor on pad-to-pad spacing (any pad pair, surface or cave) so pads never crowd each other
-  const minPadGap = Math.max(36, Math.round(padSpanTiles * 0.62));
-  const minPadGapRelaxed = Math.max(30, Math.round(minPadGap * 0.84));
+  // Scale pad-to-pad spacing to the actual map width (never uncapped padSpanTiles) so all 6 pads always fit
+  const minPadGap = Math.min(58, Math.max(20, Math.floor(usableSpan / 5)));
+  const minPadGapRelaxed = Math.max(14, Math.floor(minPadGap * 0.65));
   const padGapOkAt = (cx, cy, gap) =>
     pads.every((p) => Math.hypot(cx - p.x / TILE_SIZE, cy - p.tileY) >= gap);
-  const surfaceGapOk = (cx, cy) =>
-    padGapOkAt(cx, cy, minPadGap) &&
-    pads.filter((p) => !p.isCave).every((p) => Math.abs(cx - p.x / TILE_SIZE) >= minPadGap);
-  const padGapOk = (cx, cy) => padGapOkAt(cx, cy, minPadGap);
+  const surfaceGapOkAt = (cx, cy, gap) =>
+    padGapOkAt(cx, cy, gap) &&
+    pads.filter((p) => !p.isCave).every((p) => Math.abs(cx - p.x / TILE_SIZE) >= gap);
   const nearSinkhole = (candX) => sinkholeXs.some((sx) => Math.abs(candX - sx) < 8);
   const surfaceYFor = (px) => {
     let py = 12;
@@ -542,34 +559,40 @@ export function generateSector(sectorNum, seedInput) {
     return py >= SEA_LEVEL_TILE - 2 ? 42 : py;
   };
 
-  const surfaceOffsets = [-0.9, 0.9, -0.5, 1.27, -1.27, 0.52]
-    .map((o) => o + (rand() - 0.5) * 0.28)
-    .sort(() => rand() - 0.5);
+  // Evenly distribute 2 surface outposts on the left & right flanks of the island
+  const surfaceTargets = [
+    inlandLo + usableSpan * (0.14 + (rand() - 0.5) * 0.08),
+    inlandLo + usableSpan * (0.86 + (rand() - 0.5) * 0.08),
+    inlandLo + usableSpan * 0.30,
+    inlandLo + usableSpan * 0.70
+  ];
   const shuffledSurfaceNames = [...SURFACE_PAD_NAMES].sort(() => rand() - 0.5);
   let surfCount = 0;
 
-  for (const off of surfaceOffsets) {
-    if (surfCount >= 3) break;
-    const target = clampPadX(baseX + off * padSpanTiles);
-    // Slide outward from the ideal spot until we find clear ground well away from pads and sinkholes
-    for (let step = 0; step <= 20; step++) {
-      const dirs = step === 0 ? [0] : [-1, 1];
-      let placed = false;
-      for (const dir of dirs) {
-        const cand = clampPadX(target + dir * step * 4);
-        if (nearSinkhole(cand)) continue;
-        const candY = surfaceYFor(cand);
-        if (!surfaceGapOk(cand, candY)) continue;
-        flattenAndPlacePad(cand, candY, 7, false, false, shuffledSurfaceNames[surfCount]);
-        surfCount++;
-        placed = true;
-        break;
+  for (const gap of [minPadGap, minPadGapRelaxed, 12]) {
+    if (surfCount >= 2) break;
+    for (const rawTarget of surfaceTargets) {
+      if (surfCount >= 2) break;
+      const target = clampPadX(rawTarget);
+      for (let step = 0; step <= 24; step++) {
+        const dirs = step === 0 ? [0] : [-1, 1];
+        let placed = false;
+        for (const dir of dirs) {
+          const cand = clampPadX(target + dir * step * 4);
+          if (gap > 12 && nearSinkhole(cand)) continue;
+          const candY = surfaceYFor(cand);
+          if (!surfaceGapOkAt(cand, candY, gap)) continue;
+          flattenAndPlacePad(cand, candY, 7, false, false, shuffledSurfaceNames[surfCount]);
+          surfCount++;
+          placed = true;
+          break;
+        }
+        if (placed) break;
       }
-      if (placed) break;
     }
   }
 
-  // Deep Cave Pads — prioritize deeper chambers AND wider horizontal separation in higher sectors!
+  // Deep Cave Pads — always 3 cave pads evenly distributed across left, center, and right thirds of the map!
   const shuffledCaveNames = [...CAVE_PAD_NAMES].sort(() => rand() - 0.5);
   const caveYFor = (ch) => {
     const px = Math.round(ch.x);
@@ -580,53 +603,42 @@ export function generateSector(sectorNum, seedInput) {
   };
 
   const chosenChambers = [];
-  const caveOffsets = [-0.8, 0.86, 1.21, -1.18, 0.4, -0.4]
-    .map((o) => o + (rand() - 0.5) * 0.28)
-    .sort(() => rand() - 0.5);
-  for (const off of caveOffsets) {
+  const caveTargets = [
+    inlandLo + usableSpan * (0.17 + (rand() - 0.5) * 0.08),
+    inlandLo + usableSpan * (0.50 + (rand() - 0.5) * 0.08),
+    inlandLo + usableSpan * (0.83 + (rand() - 0.5) * 0.08)
+  ];
+  for (const gap of [minPadGap, minPadGapRelaxed]) {
     if (chosenChambers.length >= 3) break;
-    const targetX = baseX + off * padSpanTiles;
-    const ranked = [...chambers]
-      .filter((c) => !chosenChambers.includes(c))
-      .sort((a, b) => Math.abs(a.x - targetX) - Math.abs(b.x - targetX));
-    const cand = ranked.find((c) => {
-      const { px, py } = caveYFor(c);
-      return padGapOk(px, py) && chosenChambers.every((k) => Math.hypot(c.x - k.x, c.y - k.y) >= minPadGap);
-    });
-    if (cand) chosenChambers.push(cand);
-  }
-  // Second pass: relax the gap slightly rather than losing a whole cave pad
-  if (chosenChambers.length < 3) {
-    for (const off of caveOffsets) {
+    for (const targetX of caveTargets) {
       if (chosenChambers.length >= 3) break;
-      const targetX = baseX + off * padSpanTiles;
       const ranked = [...chambers]
         .filter((c) => !chosenChambers.includes(c))
         .sort((a, b) => Math.abs(a.x - targetX) - Math.abs(b.x - targetX));
       const cand = ranked.find((c) => {
         const { px, py } = caveYFor(c);
         return (
-          padGapOkAt(px, py, minPadGapRelaxed) &&
-          chosenChambers.every((k) => Math.hypot(c.x - k.x, c.y - k.y) >= minPadGapRelaxed)
+          padGapOkAt(px, py, gap) &&
+          chosenChambers.every((k) => Math.hypot(c.x - k.x, c.y - k.y) >= gap)
         );
       });
       if (cand) chosenChambers.push(cand);
     }
   }
 
-  // Fallback: take whichever remaining chamber sits farthest away, still respecting the pad gap
+  // Guaranteed fallback: take whichever remaining chamber sits farthest from already-chosen pads so we always hit 6 total pads
   while (chosenChambers.length < 3) {
     let best = null;
     let bestScore = -1;
     for (const ch of chambers) {
       if (chosenChambers.includes(ch)) continue;
       const { px, py } = caveYFor(ch);
-      if (!padGapOkAt(px, py, minPadGapRelaxed)) continue;
-      const score = chosenChambers.length
-        ? Math.min(...chosenChambers.map((c) => Math.hypot(c.x - ch.x, c.y - ch.y)))
-        : 1e6;
-      if (score > bestScore) {
-        bestScore = score;
+      const minDistToExisting = Math.min(
+        ...pads.map((p) => Math.hypot(px - p.x / TILE_SIZE, py - p.tileY)),
+        ...(chosenChambers.length ? chosenChambers.map((c) => Math.hypot(c.x - ch.x, c.y - ch.y)) : [1e6])
+      );
+      if (minDistToExisting > bestScore) {
+        bestScore = minDistToExisting;
         best = ch;
       }
     }

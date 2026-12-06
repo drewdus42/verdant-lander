@@ -8,6 +8,7 @@ import {
   DEFAULT_PAD_BINDS
 } from '../game/upgrades.js';
 import { EASTER_EGG_LABELS } from '../game/worldGen.js';
+import { getWorldTheme } from '../game/worldThemes.js';
 
 const KEY_LABELS = {
   Space: 'SPACE',
@@ -1251,6 +1252,8 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
         <button class="px-btn px-btn-danger" id="dbg-tentacles">🐙 TENTACLES</button>
         <button class="px-btn px-btn-amber" id="dbg-zerog">⚡ ZERO-G STORM</button>
         <button class="px-btn px-btn-amber" id="dbg-elec">⚡ ELEC STORM</button>
+        <button class="px-btn px-btn-amber" id="dbg-dust">🌪 DUST STORM</button>
+        <button class="px-btn" id="dbg-fracture">🌀 REALITY FRACTURE</button>
         <button class="px-btn px-btn-secondary" id="dbg-stop-storm">CLEAR EVENT</button>
       </div>
       <div class="btn-row">
@@ -1275,6 +1278,9 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
         </button>
         <button class="px-btn ${engine.debugNoCaveDarkness ? '' : 'px-btn-secondary'}" id="dbg-no-darkness">
           &#9670; CAVE DARKNESS: ${engine.debugNoCaveDarkness ? 'OFF' : 'ON'}
+        </button>
+        <button class="px-btn ${getWorldTheme(engine.worldThemeId).isAlien ? '' : 'px-btn-secondary'}" id="dbg-world-theme">
+          &#9670; WORLD: ${getWorldTheme(engine.worldThemeId).name}
         </button>
       </div>
 
@@ -1326,6 +1332,18 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
     engine.audio.playClick();
     engine.resumeFromOverlay();
     engine.triggerRandomEvent('electrical_storm', true);
+  });
+
+  panel.querySelector('#dbg-dust').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.resumeFromOverlay();
+    engine.triggerRandomEvent('dust_storm', true);
+  });
+
+  panel.querySelector('#dbg-fracture').addEventListener('click', () => {
+    engine.audio.playClick();
+    engine.resumeFromOverlay();
+    engine.triggerRandomEvent('reality_fracture', true);
   });
 
   panel.querySelector('#dbg-stop-storm').addEventListener('click', () => {
@@ -1404,6 +1422,13 @@ function buildDebugPanel(panel, engine, meta, saveMetaFn, toastFn) {
     engine.debugNoCaveDarkness = !engine.debugNoCaveDarkness;
     engine.audio.playClick();
     toastFn?.(engine.debugNoCaveDarkness ? 'DEBUG: CAVE DARKNESS OFF' : 'DEBUG: CAVE DARKNESS ON', false);
+    refresh();
+  });
+
+  panel.querySelector('#dbg-world-theme')?.addEventListener('click', () => {
+    const next = engine.cycleWorldTheme();
+    engine.audio.playClick();
+    toastFn?.(`WORLD THEME: ${next.name}`, false);
     refresh();
   });
 
