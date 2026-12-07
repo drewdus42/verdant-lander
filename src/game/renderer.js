@@ -735,14 +735,16 @@ export class PixelRenderer {
       this.drawCaveLighting(ctx, cssW, cssH, lander, camX, camY, viewW, viewH, worldToCss, surfaceLinePx, runStats, world, time, state);
     }
 
-    // Emissive world-space pass AFTER cave darkness: popups, atomic mushroom clouds & glowing lasers!
+    // Emissive world-space pass AFTER cave darkness: popups, glowing ore clusters, atomic mushroom clouds & glowing lasers!
     const hasBeams = (state.harvestBeams && state.harvestBeams.length > 0) || (state.defenseBeams && state.defenseBeams.length > 0);
+    const hasOreNodes = state.oreNodes && state.oreNodes.some((o) => !o.mined);
     const hasAtomicBlasts = state.atomicBlasts && state.atomicBlasts.length > 0;
-    if ((state.popups && state.popups.length > 0) || (caveDarkActive && hasBeams) || hasAtomicBlasts) {
+    if ((state.popups && state.popups.length > 0) || (caveDarkActive && (hasBeams || hasOreNodes)) || hasAtomicBlasts) {
       ctx.save();
       ctx.scale(worldToCss, worldToCss);
       ctx.translate(-camX, -camY);
       if (caveDarkActive) {
+        if (hasOreNodes) this.drawOreNodes(ctx, state.oreNodes, time);
         if (state.harvestBeams?.length) this.drawHarvestBeams(ctx, state.harvestBeams, time);
         if (state.defenseBeams?.length) this.drawHarvestBeams(ctx, state.defenseBeams, time);
       }
