@@ -2758,14 +2758,16 @@ export class PixelRenderer {
       ctx.save();
       ctx.translate(o.x, o.y);
 
-      // Matching resource beacon glow
-      const glow = ctx.createRadialGradient(0, -5, 1, 0, -5, 15);
-      glow.addColorStop(0, col);
+      // Matching resource beacon glow (bright & visible in dark caves)
+      const glowR = 20 + pulse * 5;
+      const glow = ctx.createRadialGradient(0, -5, 1.5, 0, -5, glowR);
+      glow.addColorStop(0, hi);
+      glow.addColorStop(0.42, col);
       glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.globalAlpha = 0.34 * pulse;
+      ctx.globalAlpha = 0.58 * pulse;
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(0, -5, 15, 0, Math.PI * 2);
+      ctx.arc(0, -5, glowR, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
 
@@ -2796,9 +2798,17 @@ export class PixelRenderer {
 
       ctx.fillStyle = hi;
       ctx.beginPath();
-      ctx.arc(3.2, -4.5, 1.35, 0, Math.PI * 2);
-      ctx.arc(-2.4, -3.0, 1.1, 0, Math.PI * 2);
+      ctx.arc(3.2, -4.5, 1.45, 0, Math.PI * 2);
+      ctx.arc(-2.4, -3.0, 1.2, 0, Math.PI * 2);
       ctx.fill();
+
+      // Subtle glowing sparkle glint on the ore peak
+      ctx.globalAlpha = 0.55 + 0.45 * pulse;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-0.8, -7.8, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
 
       if (o.hp < o.maxHp) {
         const bw = 13;
@@ -3547,6 +3557,26 @@ export class PixelRenderer {
       lctx.beginPath();
       lctx.arc(gx, gy, cr, 0, Math.PI * 2);
       lctx.fill();
+    }
+
+    // Spawnable ore clusters (ore delivery missions) emit light so they're clearly visible in dark caves
+    if (state?.oreNodes && state.oreNodes.length > 0) {
+      for (const o of state.oreNodes) {
+        if (o.mined) continue;
+        if (o.x < camX - 60 || o.x > camX + visW + 60 || o.y < camY - 60 || o.y > camY + visH + 60) continue;
+        const pulse = 0.78 + Math.sin(time * 4 + o.x * 0.04) * 0.22;
+        const gx = o.x;
+        const gy = o.y - 5;
+        const or = 28 + pulse * 8;
+        const go = lctx.createRadialGradient(gx, gy, 2, gx, gy, or);
+        go.addColorStop(0, 'rgba(255,255,255,1)');
+        go.addColorStop(0.5, 'rgba(255,255,255,0.75)');
+        go.addColorStop(1, 'rgba(255,255,255,0)');
+        lctx.fillStyle = go;
+        lctx.beginPath();
+        lctx.arc(gx, gy, or, 0, Math.PI * 2);
+        lctx.fill();
+      }
     }
 
     // Soft bioluminescent shimmer over cave ponds & waterfalls so underground lagoons glow invitingly
